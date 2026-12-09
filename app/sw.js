@@ -1,7 +1,7 @@
 // Guarda la app en la tablet para que abra sin conexión.
 // Cambia VERSION en cada publicación para que las tablets descarguen la nueva.
 const VERSION = 'partio-v1';
-const FILES = ['./', 'index.html', 'styles.css', 'app.js', 'api.js', 'config.js', 'manifest.webmanifest', 'icons/icon.svg'];
+const FILES = ['./', 'index.html', 'styles.css', 'app.js', 'api.js', 'ui.js', 'admin.js', 'config.js', 'manifest.webmanifest', 'icons/icon.svg'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(VERSION).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));

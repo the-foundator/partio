@@ -4,7 +4,8 @@ const path = require('path');
 const crypto = require('crypto');
 const vm = require('vm');
 
-function createBackend() {
+function createBackend({ holded } = {}) {
+  const fetches = [];
   const props = {};
   const cache = {};
   const sheets = {};
@@ -13,6 +14,7 @@ function createBackend() {
     const sh = {
       name, rows,
       getLastRow: () => rows.length,
+      getLastColumn: () => (rows[0] || []).length,
       setFrozenRows() {},
       deleteRow: (r) => rows.splice(r - 1, 1),
       getRange: (r, c, nr = 1, nc = 1) => ({
@@ -33,11 +35,20 @@ function createBackend() {
   };
   const ctx = {
     console, JSON, Date, Math, Object, String, Number, Array,
-    PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => props[k] ?? null, setProperty: (k, v) => { props[k] = v; } }) },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => props[k] ?? null, setProperty: (k, v) => { props[k] = v; }, deleteProperty: (k) => { delete props[k]; } }) },
     SpreadsheetApp: { create: () => ss, openById: () => ss },
     CacheService: { getScriptCache: () => ({ get: (k) => cache[k] ?? null, put: (k, v) => { cache[k] = v; }, remove: (k) => delete cache[k] }) },
     LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
     Logger: { log() {} },
+    UrlFetchApp: {
+      fetch: (url, opts) => {
+        const u = new URL(url);
+        const req = { method: opts.method, path: u.pathname.replace('/api/v2', ''), query: Object.fromEntries(u.searchParams), headers: opts.headers, body: opts.payload ? JSON.parse(opts.payload) : null };
+        fetches.push(req);
+        const [code, data] = holded ? holded(req) : [404, { message: 'not found' }];
+        return { getResponseCode: () => code, getContentText: () => JSON.stringify(data) };
+      }
+    },
     Session: { getScriptTimeZone: () => 'Europe/Madrid' },
     ContentService: { MimeType: { JSON: 'json' }, createTextOutput: (t) => ({ text: t, setMimeType() { return this; } }) },
     Utilities: {
@@ -56,7 +67,7 @@ function createBackend() {
   vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'backend', 'Code.gs'), 'utf8'), ctx);
   ctx.setup();
   const post = (body) => JSON.parse(ctx.doPost({ postData: { contents: JSON.stringify(body) } }).text);
-  return { post, sheets };
+  return { post, sheets, fetches, props };
 }
 
 module.exports = { createBackend };

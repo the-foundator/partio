@@ -12,7 +12,8 @@ var SHEETS = {
   workers: { name: 'Trabajadores', cols: ['id', 'nombre', 'rol', 'pinHash', 'salt', 'activo', 'creado'] },
   jobs: {
     name: 'Trabajos',
-    cols: ['id', 'nombre', 'cliente', 'direccion', 'holdedContactId', 'holdedEstimateId', 'estado', 'creado']
+    cols: ['id', 'nombre', 'cliente', 'direccion', 'holdedContactId', 'holdedEstimateId', 'estado', 'creado',
+      'presupuesto', 'holdedInvoiceId', 'factura']
   },
   entries: {
     name: 'Visitas',
@@ -268,7 +269,10 @@ var ACTIONS = {
         holdedContactId: String(j.holdedContactId || (found ? found.obj.holdedContactId : '')),
         holdedEstimateId: String(j.holdedEstimateId || (found ? found.obj.holdedEstimateId : '')),
         estado: j.estado === 'cerrado' ? 'cerrado' : 'abierto',
-        creado: found ? found.obj.creado : new Date().toISOString()
+        creado: found ? found.obj.creado : new Date().toISOString(),
+        presupuesto: String(j.presupuesto || (found ? found.obj.presupuesto : '')),
+        holdedInvoiceId: found ? found.obj.holdedInvoiceId : '',
+        factura: found ? found.obj.factura : ''
       };
       if (found) writeRow_('jobs', found.row, row);
       else appendRow_('jobs', row);
@@ -276,8 +280,426 @@ var ACTIONS = {
     });
   } },
 
-  sheetUrl: { admin: true, fn: function () { return { url: spreadsheet_().getUrl() }; } }
+  sheetUrl: { admin: true, fn: function () { return { url: spreadsheet_().getUrl() }; } },
+
+  /* --- Revisión ------------------------------------------------------ */
+
+  listEntries: { admin: true, fn: function (req) {
+    var f = req.filter || {};
+    return readAll_('entries')
+      .map(cleanEntry_)
+      .filter(function (e) {
+        return (!f.estado || e.estado === f.estado) &&
+          (!f.trabajadorId || e.trabajadorId === f.trabajadorId) &&
+          (!f.trabajoId || e.trabajoId === f.trabajoId) &&
+          (!f.desde || e.fecha >= f.desde) &&
+          (!f.hasta || e.fecha <= f.hasta);
+      })
+      .sort(function (a, b) { return (b.fecha + b.inicio).localeCompare(a.fecha + a.inicio); });
+  } },
+
+  setEntriesStatus: { admin: true, fn: function (req) {
+    var estado = req.estado;
+    if (estado !== 'aprobada' && estado !== 'pendiente') throw new AppError('Estado no válido');
+    var ids = {};
+    (req.ids || []).forEach(function (id) { ids[id] = true; });
+    return withLock_(function () {
+      var sh = sheet_('entries');
+      var cols = SHEETS.entries.cols;
+      var last = sh.getLastRow();
+      if (last < 2) return { changed: 0 };
+      var range = sh.getRange(2, 1, last - 1, cols.length);
+      var values = range.getValues();
+      var iEstado = cols.indexOf('estado');
+      var iMod = cols.indexOf('modificado');
+      var now = new Date().toISOString();
+      var changed = 0;
+      values.forEach(function (r) {
+        if (ids[r[0]] && r[iEstado] !== 'facturada' && r[iEstado] !== estado) {
+          r[iEstado] = estado;
+          r[iMod] = now;
+          changed++;
+        }
+      });
+      if (changed) range.setNumberFormat('@').setValues(values);
+      return { changed: changed };
+    });
+  } },
+
+  /* --- Holded -------------------------------------------------------- */
+
+  holdedStatus: { admin: true, fn: function () {
+    var key = holdedKey_();
+    if (!key) return { configured: false };
+    try {
+      holded_('get', '/estimates', { limit: 1 });
+      return { configured: true, ok: true };
+    } catch (err) {
+      return { configured: true, ok: false, error: err.message };
+    }
+  } },
+
+  setHoldedKey: { admin: true, fn: function (req) {
+    var key = String(req.key || '').trim();
+    var props = PropertiesService.getScriptProperties();
+    if (!key) {
+      props.deleteProperty('HOLDED_API_KEY');
+      return { configured: false };
+    }
+    props.setProperty('HOLDED_API_KEY', key);
+    try {
+      holded_('get', '/estimates', { limit: 1 });
+    } catch (err) {
+      props.deleteProperty('HOLDED_API_KEY');
+      throw new AppError('Holded no acepta esta clave: ' + err.message);
+    }
+    return { configured: true, ok: true };
+  } },
+
+  holdedEstimates: { admin: true, fn: function (req) {
+    var params = { limit: 50, sort: '-date' };
+    if (req.status) params.status = req.status;
+    var res = holded_('get', '/estimates', params);
+    var used = {};
+    readAll_('jobs').forEach(function (j) { if (j.holdedEstimateId) used[j.holdedEstimateId] = j.id; });
+    return (res.items || []).map(function (e) {
+      return {
+        id: e.id, numero: e.document_number, cliente: e.contact_name, contactId: e.contact_id,
+        descripcion: e.description || '', fecha: e.date, total: e.total, estado: e.status,
+        trabajoId: used[e.id] || ''
+      };
+    });
+  } },
+
+  jobFromEstimate: { admin: true, fn: function (req) {
+    var est = holded_('get', '/estimates/' + encodeURIComponent(req.estimateId));
+    est = est.data || est;
+    var direccion = '';
+    try {
+      var c = holded_('get', '/contacts/' + encodeURIComponent(est.contact_id));
+      direccion = formatAddress_(c.data || c);
+    } catch (err) {
+      // La dirección es opcional.
+    }
+    return withLock_(function () {
+      var existing = readAll_('jobs').filter(function (j) { return j.holdedEstimateId === est.id; })[0];
+      if (existing) return existing;
+      var row = {
+        id: Utilities.getUuid(),
+        nombre: est.description ? String(est.description).slice(0, 80) : 'Presupuesto ' + (est.document_number || ''),
+        cliente: est.contact_name || '',
+        direccion: direccion,
+        holdedContactId: est.contact_id || '',
+        holdedEstimateId: est.id,
+        estado: 'abierto',
+        creado: new Date().toISOString(),
+        presupuesto: est.document_number || '',
+        holdedInvoiceId: '',
+        factura: ''
+      };
+      appendRow_('jobs', row);
+      return row;
+    });
+  } },
+
+  /* --- Facturación --------------------------------------------------- */
+
+  billingInfo: { admin: true, fn: function (req) {
+    var job = findById_('jobs', req.trabajoId);
+    if (!job) throw new AppError('Trabajo no encontrado');
+    var info = {
+      job: job,
+      lastPrice: lastPrice_(job),
+      lastTravel: lastTravel_(job),
+      holded: !!holdedKey_() && !!(job.holdedContactId || job.holdedEstimateId),
+      invoice: null
+    };
+    if (info.holded && job.holdedInvoiceId) {
+      try {
+        var inv = getInvoice_(job.holdedInvoiceId);
+        info.invoice = { id: inv.id, numero: inv.document_number || '', draft: inv.draft !== false, total: inv.total };
+      } catch (err) {
+        info.invoiceError = err.message;
+      }
+    }
+    return info;
+  } },
+
+  billToHolded: { admin: true, fn: function (req) {
+    var job = findById_('jobs', req.trabajoId);
+    if (!job) throw new AppError('Trabajo no encontrado');
+    if (!job.holdedContactId && !job.holdedEstimateId) {
+      throw new AppError('Este trabajo no está ligado a un presupuesto de Holded. Usa "Exportar".');
+    }
+    var entries = billableEntries_(job, req.entryIds);
+    var items = invoiceItems_(entries, req);
+    var target = req.target === 'new' ? 'new' : 'auto';
+    var invoiceId = target === 'new' ? '' : job.holdedInvoiceId;
+    var inv = null;
+    var created = false;
+
+    if (invoiceId) {
+      inv = getInvoice_(invoiceId);
+      if (inv.draft === false) {
+        throw new AppError('La factura ' + (inv.document_number || '') + ' ya está aprobada en Holded y no se puede cambiar. ' +
+          'Puedes poner las horas en una factura nueva.', 'invoice_approved');
+      }
+    } else if (target === 'auto' && job.holdedEstimateId) {
+      var conv = holded_('post', '/documents/convert', null, {
+        source_type: 'estimate', source_id: job.holdedEstimateId, target_type: 'invoice', draft: true
+      });
+      invoiceId = (conv.data && conv.data.id) || conv.id;
+      if (!invoiceId) throw new AppError('Holded no devolvió la factura creada desde el presupuesto');
+      inv = getInvoice_(invoiceId);
+      created = true;
+    }
+
+    var warning = '';
+    if (!inv) {
+      // Factura nueva solo con las horas.
+      var contactId = job.holdedContactId;
+      if (!contactId && job.holdedEstimateId) {
+        var est = holded_('get', '/estimates/' + encodeURIComponent(job.holdedEstimateId));
+        contactId = (est.data || est).contact_id;
+      }
+      var res = holded_('post', '/invoices', null, {
+        contact_id: contactId,
+        date: Utilities.formatDate(new Date(), 'Europe/Madrid', 'yyyy-MM-dd'),
+        description: job.nombre,
+        items: items
+      });
+      invoiceId = (res.data && res.data.id) || res.id;
+      inv = getInvoice_(invoiceId);
+      created = true;
+    } else {
+      // Añadir las líneas a la factura existente: Holded exige enviar la factura entera.
+      var before = (inv.lines || []).length;
+      var body = invoiceBody_(inv);
+      body.items = body.items.concat(items);
+      holded_('put', '/invoices/' + encodeURIComponent(invoiceId), null, body);
+      inv = getInvoice_(invoiceId);
+      if ((inv.lines || []).length !== before + items.length) {
+        warning = 'Holded no muestra todas las líneas esperadas. Revisa la factura antes de aprobarla.';
+      }
+    }
+
+    var label = inv.document_number || ('Borrador ' + String(invoiceId).slice(-6));
+    withLock_(function () {
+      markEntries_(entries.map(function (e) { return e.id; }), label);
+      var found = findRow_('jobs', job.id);
+      if (found && target === 'auto') {
+        found.obj.holdedInvoiceId = invoiceId;
+        found.obj.factura = label;
+        writeRow_('jobs', found.row, found.obj);
+      }
+    });
+    saveLastPrice_(job, req.precio, req.desplazamiento);
+    return {
+      invoiceId: invoiceId, numero: inv.document_number || '', created: created,
+      lines: items.length, horas: sumHours_(entries), total: inv.total, warning: warning
+    };
+  } },
+
+  markBilled: { admin: true, fn: function (req) {
+    var factura = String(req.factura || '').trim();
+    if (!factura) throw new AppError('Escribe el número de factura');
+    var job = req.trabajoId ? findById_('jobs', req.trabajoId) : null;
+    var entries = billableEntries_(job, req.entryIds);
+    withLock_(function () { markEntries_(entries.map(function (e) { return e.id; }), factura); });
+    if (job) saveLastPrice_(job, req.precio, req.desplazamiento);
+    return { changed: entries.length };
+  } }
 };
+
+/* ------------------------------------------------------------------ */
+/* Facturación                                                         */
+/* ------------------------------------------------------------------ */
+
+function billableEntries_(job, ids) {
+  var wanted = {};
+  (ids || []).forEach(function (id) { wanted[id] = true; });
+  var list = readAll_('entries').map(cleanEntry_).filter(function (e) { return wanted[e.id]; });
+  if (!list.length) throw new AppError('No hay visitas seleccionadas');
+  list.forEach(function (e) {
+    if (e.estado !== 'aprobada') throw new AppError('Solo se facturan visitas aprobadas (' + e.fecha + ', ' + e.trabajador + ')');
+    if (job && e.trabajoId !== job.id) throw new AppError('Hay visitas de otro trabajo en la selección');
+  });
+  return list.sort(function (a, b) { return (a.fecha + a.inicio).localeCompare(b.fecha + b.inicio); });
+}
+
+function fmtDateEs_(iso) {
+  var p = String(iso).split('-');
+  return p.length === 3 ? p[2] + '/' + p[1] + '/' + p[0] : iso;
+}
+
+function sumHours_(entries) {
+  return Math.round(entries.reduce(function (s, e) { return s + Number(e.horas || 0); }, 0) * 100) / 100;
+}
+
+/** Líneas de factura a partir de las visitas. Exportado también como CSV desde la web con el mismo formato. */
+function invoiceItems_(entries, req) {
+  var precio = Number(req.precio);
+  var prices = req.precios || {};
+  var taxes = req.iva ? [String(req.iva)] : ['s_iva_21'];
+  var priceOf = function (e) {
+    var p = prices[e.id] != null && prices[e.id] !== '' ? Number(prices[e.id]) : precio;
+    if (!(p >= 0)) throw new AppError('Falta el precio por hora');
+    return p;
+  };
+  var lines = req.agrupar ? groupedItems_(entries, priceOf, taxes) : entries.map(function (e) {
+    var desc = [e.descripcion, e.materiales ? 'Materiales: ' + e.materiales : '', e.direccion].filter(String).join('\n');
+    return {
+      name: (e.tipo || 'Mantenimiento') + ' ' + fmtDateEs_(e.fecha) + ' · ' + e.trabajador +
+        (e.inicio && e.fin ? ' (' + e.inicio + '-' + e.fin + ')' : ''),
+      type: 'service',
+      description: desc,
+      units: Number(e.horas),
+      price: priceOf(e),
+      taxes: taxes
+    };
+  });
+  var travel = Number(req.desplazamiento);
+  if (req.desplazamiento !== '' && req.desplazamiento != null && travel > 0) {
+    lines.push({
+      name: 'Desplazamiento',
+      type: 'service',
+      description: entries.map(function (e) { return fmtDateEs_(e.fecha); }).join(', '),
+      units: entries.length,
+      price: travel,
+      taxes: taxes
+    });
+  }
+  return lines;
+}
+
+function groupedItems_(entries, priceOf, taxes) {
+  var desde = fmtDateEs_(entries[0].fecha);
+  var hasta = fmtDateEs_(entries[entries.length - 1].fecha);
+  return [{
+    name: 'Horas de mantenimiento (' + entries.length + ' visitas, ' + (desde === hasta ? desde : desde + ' a ' + hasta) + ')',
+    type: 'service',
+    description: entries.map(function (e) {
+      return fmtDateEs_(e.fecha) + ' · ' + e.trabajador + ' · ' + e.horas + ' h' + (e.descripcion ? ' · ' + e.descripcion : '');
+    }).join('\n'),
+    units: sumHours_(entries),
+    price: priceOf(entries[0]),
+    taxes: taxes
+  }];
+}
+
+function getInvoice_(id) {
+  var r = holded_('get', '/invoices/' + encodeURIComponent(id));
+  return r.data && r.data.id ? r.data : r;
+}
+
+var LINE_FIELDS = ['name', 'description', 'units', 'price', 'discount', 'tags', 'product_id', 'variant_id',
+  'service_id', 'sku', 'weight', 'cost_price', 'account', 'project_id', 'unit_type', 'supplied', 'retention'];
+var INVOICE_FIELDS = ['contact_id', 'contact_name', 'description', 'date', 'due_date', 'notes', 'body', 'language',
+  'currency', 'currency_change', 'tags', 'custom_fields', 'warehouse_id', 'discount', 'payment_method_id',
+  'shipping_address'];
+
+/** Convierte una factura leída de Holded en el cuerpo para actualizarla sin perder nada. */
+function invoiceBody_(inv) {
+  var body = {};
+  INVOICE_FIELDS.forEach(function (k) { if (inv[k] !== undefined && inv[k] !== null) body[k] = inv[k]; });
+  if (typeof body.date === 'string') body.date = body.date.slice(0, 10);
+  if (typeof body.due_date === 'string') body.due_date = body.due_date.slice(0, 10);
+  body.items = (inv.lines || []).map(function (l) {
+    var it = {};
+    LINE_FIELDS.forEach(function (k) { if (l[k] !== undefined && l[k] !== null) it[k] = l[k]; });
+    if (Array.isArray(l.taxes) && l.taxes.length && typeof l.taxes[0] === 'string') it.taxes = l.taxes;
+    else if (Array.isArray(l.taxes) && l.taxes.length && l.taxes[0] && l.taxes[0].key) it.taxes = l.taxes.map(function (t) { return t.key; });
+    else if (l.tax != null) it.taxes = ['s_iva_' + Number(l.tax)];
+    return it;
+  });
+  return body;
+}
+
+function markEntries_(ids, factura) {
+  var want = {};
+  ids.forEach(function (id) { want[id] = true; });
+  var sh = sheet_('entries');
+  var cols = SHEETS.entries.cols;
+  var last = sh.getLastRow();
+  if (last < 2) return;
+  var range = sh.getRange(2, 1, last - 1, cols.length);
+  var values = range.getValues();
+  var iE = cols.indexOf('estado');
+  var iF = cols.indexOf('facturaHolded');
+  var iM = cols.indexOf('modificado');
+  var now = new Date().toISOString();
+  values.forEach(function (r) {
+    if (want[r[0]]) { r[iE] = 'facturada'; r[iF] = factura; r[iM] = now; }
+  });
+  range.setNumberFormat('@').setValues(values);
+}
+
+function priceKey_(job) {
+  return 'PRICE_' + (job.holdedContactId || String(job.cliente || job.id).toLowerCase()).slice(0, 200);
+}
+
+function lastPrice_(job) {
+  var v = PropertiesService.getScriptProperties().getProperty(priceKey_(job));
+  return v === null ? null : Number(v);
+}
+
+function saveLastPrice_(job, precio, desplazamiento) {
+  var props = PropertiesService.getScriptProperties();
+  if (Number(precio) >= 0 && precio !== '' && precio != null) props.setProperty(priceKey_(job), String(Number(precio)));
+  if (Number(desplazamiento) >= 0 && desplazamiento !== '' && desplazamiento != null) {
+    props.setProperty('TRAVEL_' + priceKey_(job).slice(6), String(Number(desplazamiento)));
+  }
+}
+
+function lastTravel_(job) {
+  var v = PropertiesService.getScriptProperties().getProperty('TRAVEL_' + priceKey_(job).slice(6));
+  return v === null ? null : Number(v);
+}
+
+/* ------------------------------------------------------------------ */
+/* Holded                                                              */
+/* ------------------------------------------------------------------ */
+
+var HOLDED_BASE = 'https://api.holded.com/api/v2';
+
+function holdedKey_() {
+  return PropertiesService.getScriptProperties().getProperty('HOLDED_API_KEY');
+}
+
+function holded_(method, path, params, body) {
+  var key = holdedKey_();
+  if (!key) throw new AppError('Falta la clave de la API de Holded (Ajustes)', 'holded_key');
+  var qs = params ? Object.keys(params).map(function (k) {
+    return encodeURIComponent(k) + '=' + encodeURIComponent(params[k]);
+  }).join('&') : '';
+  var opts = {
+    method: method,
+    headers: { Authorization: 'Bearer ' + key, Accept: 'application/json' },
+    muteHttpExceptions: true
+  };
+  if (body) {
+    opts.contentType = 'application/json';
+    opts.payload = JSON.stringify(body);
+  }
+  var res = UrlFetchApp.fetch(HOLDED_BASE + path + (qs ? '?' + qs : ''), opts);
+  var code = res.getResponseCode();
+  var text = res.getContentText();
+  var data = null;
+  try { data = text ? JSON.parse(text) : null; } catch (err) { data = null; }
+  if (code >= 400) {
+    var msg = (data && (data.message || data.error || data.detail)) || ('HTTP ' + code);
+    if (code === 401 || code === 403) msg = 'clave no válida o sin permiso (' + msg + ')';
+    if (code === 429) msg = 'demasiadas peticiones a Holded, espera un momento';
+    throw new AppError('Holded: ' + msg, 'holded');
+  }
+  return data || {};
+}
+
+function formatAddress_(c) {
+  var a = c.billing_address || c.billAddress || c.address || {};
+  if (typeof a === 'string') return a;
+  return [a.address || a.street, a.postal_code || a.postalCode, a.city].filter(Boolean).join(', ');
+}
 
 /* ------------------------------------------------------------------ */
 /* Sesiones y PIN                                                      */
@@ -335,8 +757,16 @@ function spreadsheet_() {
   return SpreadsheetApp.openById(id);
 }
 
+var headersChecked_ = {};
 function sheet_(key) {
-  return spreadsheet_().getSheetByName(SHEETS[key].name);
+  var sh = spreadsheet_().getSheetByName(SHEETS[key].name);
+  if (!headersChecked_[key]) {
+    // Añade las columnas nuevas al final si la hoja se creó con una versión anterior.
+    var cols = SHEETS[key].cols;
+    if (sh.getLastColumn() < cols.length) sh.getRange(1, 1, 1, cols.length).setValues([cols]).setFontWeight('bold');
+    headersChecked_[key] = true;
+  }
+  return sh;
 }
 
 function readAll_(key) {
@@ -402,7 +832,9 @@ function withLock_(fn) {
 function activeJobs_() {
   return readAll_('jobs')
     .filter(function (j) { return j.estado !== 'cerrado'; })
-    .map(function (j) { return { id: j.id, nombre: j.nombre, cliente: j.cliente, direccion: j.direccion }; });
+    .map(function (j) {
+      return { id: j.id, nombre: j.nombre, cliente: j.cliente, direccion: j.direccion, presupuesto: j.presupuesto };
+    });
 }
 
 function cleanEntry_(e) {

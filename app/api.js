@@ -1,0 +1,131 @@
+// Comunicación con el backend de Apps Script y cola sin conexión.
+import { API_URL } from './config.js';
+
+const KEY = {
+  session: 'partio.session',
+  queue: 'partio.queue',
+  workers: 'partio.workers',
+  config: 'partio.config',
+  entries: 'partio.entries'
+};
+
+export class ApiError extends Error {
+  constructor(message, code) {
+    super(message);
+    this.code = code;
+  }
+}
+
+const load = (k, def) => {
+  try { return JSON.parse(localStorage.getItem(k)) ?? def; } catch { return def; }
+};
+const save = (k, v) => localStorage.setItem(k, JSON.stringify(v));
+
+export const store = {
+  session: () => load(KEY.session, null),
+  setSession: (s) => (s ? save(KEY.session, s) : localStorage.removeItem(KEY.session)),
+  queue: () => load(KEY.queue, []),
+  setQueue: (q) => save(KEY.queue, q),
+  workers: () => load(KEY.workers, []),
+  config: () => load(KEY.config, { jobs: [], workTypes: ['Mantenimiento', 'Reparación', 'Revisión', 'Instalación', 'Otro'] }),
+  entries: () => load(KEY.entries, []),
+  setEntries: (e) => save(KEY.entries, e)
+};
+
+export async function call(action, params = {}) {
+  if (!API_URL) throw new ApiError('Falta configurar la dirección del servidor (config.js)', 'config');
+  const session = store.session();
+  let res;
+  try {
+    // text/plain evita la petición previa de CORS, que Apps Script no admite.
+    res = await fetch(API_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ action, token: session?.token, ...params })
+    });
+  } catch {
+    throw new ApiError('Sin conexión', 'offline');
+  }
+  let body;
+  try { body = await res.json(); } catch { throw new ApiError('Respuesta no válida del servidor', 'server'); }
+  if (!body.ok) {
+    if (body.code === 'auth') store.setSession(null);
+    throw new ApiError(body.error || 'Error', body.code);
+  }
+  return body.data;
+}
+
+export async function fetchWorkers() {
+  const w = await call('workers');
+  save(KEY.workers, w);
+  return w;
+}
+
+export async function fetchConfig() {
+  const c = await call('config');
+  save(KEY.config, c);
+  return c;
+}
+
+export async function login(workerId, pin) {
+  const s = await call('login', { workerId, pin });
+  store.setSession(s);
+  return s;
+}
+
+export function logout() {
+  store.setSession(null);
+  store.setEntries([]);
+}
+
+// ---- Visitas: siempre se guardan primero en la cola local ----
+
+export function queueEntry(entry) {
+  const q = store.queue().filter((e) => e.id !== entry.id);
+  q.push({ ...entry, _queuedAt: Date.now() });
+  store.setQueue(q);
+}
+
+export function unqueueEntry(id) {
+  store.setQueue(store.queue().filter((e) => e.id !== id));
+}
+
+let flushing = null;
+export function flushQueue() {
+  if (!flushing) flushing = doFlush().finally(() => { flushing = null; });
+  return flushing;
+}
+
+async function doFlush() {
+  const result = { sent: 0, failed: [] };
+  for (const item of store.queue()) {
+    const { _queuedAt, _error, ...entry } = item;
+    try {
+      await call('saveEntry', { entry });
+      unqueueEntry(entry.id);
+      result.sent++;
+    } catch (err) {
+      if (err.code === 'offline' || err.code === 'auth' || err.code === 'config') break;
+      // Error de validación: se queda en la cola marcado, para que el trabajador lo corrija.
+      store.setQueue(store.queue().map((e) => (e.id === entry.id ? { ...e, _error: err.message } : e)));
+      result.failed.push({ id: entry.id, error: err.message });
+    }
+  }
+  return result;
+}
+
+export async function fetchMyEntries(since) {
+  const list = await call('myEntries', { since });
+  store.setEntries(list);
+  return list;
+}
+
+export async function deleteEntry(id) {
+  if (store.queue().some((e) => e.id === id)) {
+    unqueueEntry(id);
+    // Puede que ya estuviera en el servidor (edición pendiente de enviar).
+    if (!store.entries().some((e) => e.id === id)) return;
+  }
+  await call('deleteEntry', { id });
+  store.setEntries(store.entries().filter((e) => e.id !== id));
+}

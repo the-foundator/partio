@@ -1,0 +1,8 @@
+{
+  "name": "partio",
+  "private": true,
+  "description": "Partes de trabajo y horas de mantenimiento, integrados con Holded",
+  "scripts": {
+    "test": "node --test tests/*.test.js"
+  }
+}

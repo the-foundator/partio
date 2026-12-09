@@ -10,9 +10,15 @@ const $sync = document.getElementById('sync-status');
 
 function updateSyncBadge() {
   const n = store.queue().length;
-  $sync.hidden = n === 0;
-  $sync.textContent = n === 1 ? '1 parte sin enviar' : `${n} partes sin enviar`;
+  const offline = navigator.onLine === false;
+  const pend = n === 1 ? '1 parte por enviar' : `${n} partes por enviar`;
+  $sync.hidden = n === 0 && !offline;
+  $sync.textContent = offline ? (n ? `Sin conexión · ${pend}` : 'Sin conexión') : pend;
 }
+window.addEventListener('online', () => { updateSyncBadge(); sync({ quiet: false }); });
+window.addEventListener('offline', updateSyncBadge);
+// Botón «Reintentar» de los mensajes de error: vuelve a cargar la pantalla actual.
+document.addEventListener('click', (ev) => { if (ev.target.closest('[data-retry]')) route(); });
 
 async function sync({ quiet = true } = {}) {
   if (!store.session() || store.queue().length === 0) return updateSyncBadge();
@@ -64,18 +70,20 @@ async function viewLogin() {
   let workers = store.workers();
   const render = (error = '') => {
     $view.innerHTML = `
-      <section class="card narrow">
+      <section class="login">
         <p class="login-brand">PARTIO</p>
         <p class="login-sub">Partes de trabajo</p>
-        <label>¿Quién eres?
-          <select id="worker">
-            ${workers.length ? '' : '<option value="">Cargando…</option>'}
-            ${workers.map((w) => `<option value="${esc(w.id)}">${esc(w.nombre)}</option>`).join('')}
-          </select>
-        </label>
-        <label>PIN
-          <input id="pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="current-password">
-        </label>
+        <div class="g">
+          <label class="r"><span class="rl">Técnico</span>
+            <select id="worker" class="rc">
+              ${workers.length ? '' : '<option value="">Cargando…</option>'}
+              ${workers.map((w) => `<option value="${esc(w.id)}">${esc(w.nombre)}</option>`).join('')}
+            </select>
+          </label>
+          <label class="r"><span class="rl">PIN</span>
+            <input id="pin" class="rc" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="current-password" placeholder="••••">
+          </label>
+        </div>
         <p class="error" ${error ? '' : 'hidden'}>${esc(error)}</p>
         <button id="go" class="primary big">Entrar</button>
       </section>`;
@@ -117,19 +125,20 @@ async function viewSettings() {
   const { user } = store.session();
   const isAdmin = user.rol === 'admin';
   $view.innerHTML = `
-    <section class="card narrow">
-      <h1>Ajustes</h1>
-      <p>Has entrado como <strong>${esc(user.nombre)}</strong>${isAdmin ? ' (administrador)' : ''}.</p>
-      <h2>Cambiar PIN</h2>
-      <form id="pin-form" class="grid">
-        <label>PIN actual <input name="oldPin" type="password" inputmode="numeric" maxlength="6"></label>
-        <label>PIN nuevo (4 a 6 cifras) <input name="newPin" type="password" inputmode="numeric" maxlength="6"></label>
-        <button class="primary">Cambiar PIN</button>
-      </form>
-      <h2>Datos</h2>
-      <button id="refresh">Actualizar trabajos</button>
-      <button id="logout" class="danger">Salir</button>
-    </section>
+    <h1>Ajustes</h1>
+    <div class="gt">Cuenta</div>
+    <div class="g"><div class="r"><span class="rl">Usuario</span><span class="muted">${esc(user.nombre)}</span></div></div>
+    <div class="gt">Cambiar PIN</div>
+    <form id="pin-form" class="g">
+      <label class="r"><span class="rl">PIN actual</span><input name="oldPin" class="rc" type="password" inputmode="numeric" maxlength="6" placeholder="••••"></label>
+      <label class="r"><span class="rl">PIN nuevo</span><input name="newPin" class="rc" type="password" inputmode="numeric" maxlength="6" placeholder="4 a 6 cifras"></label>
+      <button class="rowbtn">Cambiar PIN</button>
+    </form>
+    <div class="gt">Datos</div>
+    <div class="g">
+      <button type="button" class="rowbtn" id="refresh">Actualizar trabajos</button>
+      <button type="button" class="rowbtn danger" id="logout">Salir</button>
+    </div>
     ${isAdmin ? '<div id="admin"></div>' : ''}`;
 
   $view.querySelector('#pin-form').onsubmit = async (ev) => {
@@ -146,7 +155,7 @@ async function viewSettings() {
     try { await fetchConfig(); toast('Trabajos actualizados', 'ok'); } catch (err) { toast(err.message, 'error'); }
   };
   $view.querySelector('#logout').onclick = () => {
-    if (store.queue().length && !confirm('Hay visitas sin enviar. Si sales, se quedarán en esta tablet hasta que vuelvas a entrar. ¿Salir?')) return;
+    if (store.queue().length && !confirm('Hay partes sin enviar. Si sales, se quedarán en esta tablet hasta que vuelvas a entrar. ¿Salir?')) return;
     logout();
     route();
   };

@@ -42,60 +42,72 @@ export function viewPartForm(editId) {
   let materiales = (editing ? (editing.materialesLista || editing.materiales || []) : []).map((m) => ({ ...m }));
   if (!Array.isArray(materiales)) materiales = [];
 
+  const tipos = !e.tipo || cfg.workTypes.includes(e.tipo) ? cfg.workTypes : [...cfg.workTypes, e.tipo];
+  const despOpts = [['', 'No'], ...Object.entries(cfg.desplazamientos).map(([k, d]) => [k, `${d.label.replace(/^Menos de /i, '< ').replace(/^Más de /i, '> ')} · ${Number(d.precio)} €`])];
+  const seg = (name, opts) => `<div class="segc" role="radiogroup">${opts.map(([v, l]) => `<label><input type="radio" name="${name}" value="${esc(v)}"><span>${esc(l)}</span></label>`).join('')}</div>`;
   $v.innerHTML = `
-    <form class="card" id="entry-form" novalidate>
-      <div class="row between">
+    <form id="entry-form" novalidate>
+      <div class="page-head">
         <h1>${editing ? 'Editar parte' : 'Nuevo parte'}</h1>
-        ${editing && editing.numero ? `<strong class="muted">Nº ${esc(editing.numero)}</strong>` : ''}
+        ${editing && editing.numero ? `<span class="muted num">Nº ${esc(editing.numero)}</span>` : ''}
       </div>
       ${editing && editing.trabajador && editing.trabajadorId !== store.session().user.id ? `<p class="muted">Parte de <strong>${esc(editing.trabajador)}</strong></p>` : ''}
       ${editing && editing.estado === 'hecho' ? '<p class="error">Este parte ya está firmado. Si lo cambias, el cliente tendrá que volver a firmarlo.</p>' : ''}
-      <div class="grid">
-        <label class="span2">Cliente
-          <select name="trabajoId">
-            <option value="">— Elige un cliente —</option>
+
+      <div class="gt">Cliente</div>
+      <div class="g">
+        <label class="r"><span class="rl">Cliente</span>
+          <select name="trabajoId" class="rc">
+            <option value="">Elegir</option>
             ${cfg.jobs.map((j) => {
               const dup = cfg.jobs.filter((x) => x.cliente === j.cliente).length > 1;
               return `<option value="${esc(j.id)}">${esc((j.cliente || j.nombre) + (dup ? ` (${j.presupuesto || j.nombre})` : ''))}</option>`;
             }).join('')}
-            <option value="__otro">Otro cliente (escribir)</option>
+            <option value="__otro">Otro cliente</option>
           </select>
         </label>
-        <label class="span2" id="cliente-wrap" hidden>Nombre del cliente <input name="cliente" autocomplete="off"></label>
-        <label class="span2">Dirección
-          <span class="row"><input name="direccion" autocomplete="off"><button type="button" class="small" id="gps"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7-6.1-7-11.5A7 7 0 0 1 19 9.5C19 14.9 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg>Mi ubicación</button></span>
-          <small id="gps-status" class="muted"></small>
-        </label>
-        <label>Fecha <input type="date" name="fecha" required></label>
-        <label>Tipo de trabajo
-          <select name="tipo">${cfg.workTypes.map((t) => `<option>${esc(t)}</option>`).join('')}</select>
-        </label>
-        <label class="span2">Descripción del trabajo
-          <textarea name="descripcion" rows="3" placeholder="Qué se ha hecho"></textarea>
-        </label>
+        <label class="r" id="cliente-wrap" hidden><span class="rl">Nombre</span><input name="cliente" class="rc" autocomplete="off" placeholder="Nombre del cliente"></label>
+        <div class="r"><input name="direccion" class="grow-in" autocomplete="off" placeholder="Dirección" aria-label="Dirección"><button type="button" class="link" id="gps"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7-6.1-7-11.5A7 7 0 0 1 19 9.5C19 14.9 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg>Ubicación</button></div>
+        <div class="r help"><small id="gps-status" class="muted"></small></div>
+        <label class="r"><span class="rl">Fecha</span><input type="date" name="fecha" class="rc" required></label>
       </div>
-      <h2>Materiales utilizados</h2>
-      <table class="table mat">
-        <thead><tr><th>Material</th><th>Sitio de compra</th><th>Precio (€)</th><th></th></tr></thead>
-        <tbody id="mat-rows"></tbody>
-      </table>
-      <button type="button" class="small" id="add-mat">+ Añadir material</button>
-      <div class="grid top">
-        <label>Horas trabajadas <input type="number" name="horas" min="0.25" max="24" step="0.25" inputmode="decimal"></label>
-        <label>Desplazamiento
-          <select name="desplazamiento">
-            <option value="">Sin desplazamiento</option>
-            ${Object.entries(cfg.desplazamientos).map(([k, d]) => `<option value="${k}">${esc(d.label)} (${eur(d.precio)})</option>`).join('')}
-          </select>
-        </label>
-        <label class="span2">Notas <textarea name="notas" rows="2"></textarea></label>
+
+      <div class="gt">Trabajo</div>
+      <div class="g">
+        <div class="r">${seg('tipo', tipos.map((t) => [t, t]))}</div>
+        <div class="r full"><textarea name="descripcion" rows="3" placeholder="Descripción: qué se ha hecho" aria-label="Descripción del trabajo"></textarea></div>
       </div>
-      <div class="totals" id="totals"></div>
+
+      <div class="gt">Tiempo y desplazamiento</div>
+      <div class="g">
+        <div class="r"><span class="rl">Horas <span class="muted">· ${eur(cfg.precioHora)}/h</span></span>
+          <span class="stepper"><button type="button" data-step="-0.25" aria-label="Menos">−</button><input type="number" name="horas" min="0" max="24" step="0.25" inputmode="decimal" placeholder="0" aria-label="Horas trabajadas"><button type="button" data-step="0.25" aria-label="Más">+</button></span>
+        </div>
+        <div class="r"><span class="rl">Desplazamiento</span></div>
+        <div class="r help">${seg('desplazamiento', despOpts)}</div>
+      </div>
+
+      <div class="gt"><span>Materiales</span><span class="num" id="mat-sum"></span></div>
+      <div class="g">
+        <table class="table mat"><tbody id="mat-rows"></tbody></table>
+        <button type="button" class="rowbtn" id="add-mat">+ Añadir material</button>
+      </div>
+
+      <div class="gt">Notas</div>
+      <div class="g"><div class="r full"><textarea name="notas" rows="2" placeholder="Notas para el cliente (opcional)" aria-label="Notas"></textarea></div></div>
+
+      <div class="gt">Importe</div>
+      <div class="g" id="totals"></div>
+
       <p class="error" id="form-error" hidden></p>
-      <div class="actions wrap">
-        ${editing ? '<button type="button" id="cancel">Cancelar</button>' : ''}
-        ${editing && editing.estado !== 'hecho' ? '<button type="button" class="danger" id="delete">Borrar</button>' : ''}
-        <button type="button" id="draft">Guardar borrador</button>
+      <div class="g">
+        <button type="button" class="rowbtn" id="draft">Guardar como borrador</button>
+        ${editing ? '<button type="button" class="rowbtn" id="cancel">Cancelar cambios</button>' : ''}
+        ${editing && editing.estado !== 'hecho' ? '<button type="button" class="rowbtn danger" id="delete">Borrar parte</button>' : ''}
+      </div>
+
+      <div class="actionbar">
+        <div class="tot">Total sin IVA<b id="grand"></b></div>
         <button type="submit" class="primary">Guardar parte</button>
       </div>
     </form>`;
@@ -103,6 +115,8 @@ export function viewPartForm(editId) {
   const f = $v.querySelector('#entry-form');
   const fields = f.elements;
   fields.trabajoId.value = otherClient ? '__otro' : (e.trabajoId || '');
+  fields.tipo.value = e.tipo || cfg.workTypes[0];
+  fields.desplazamiento.value = e.desplazamiento || '';
   for (const k of ['cliente', 'fecha', 'horas', 'tipo', 'direccion', 'descripcion', 'notas', 'desplazamiento']) {
     if (e[k] != null && e[k] !== '' && !(k === 'horas' && !Number(e[k]))) fields[k].value = e[k];
   }
@@ -113,11 +127,11 @@ export function viewPartForm(editId) {
   const renderMats = () => {
     $rows.innerHTML = materiales.map((m, i) => `
       <tr data-i="${i}">
-        <td><input data-k="nombre" value="${esc(m.nombre)}" placeholder="Ej.: Gas R32"></td>
-        <td><input data-k="sitio" value="${esc(m.sitio)}" placeholder="Ej.: Salvador Escoda"></td>
-        <td><input data-k="precio" type="number" min="0" step="0.01" inputmode="decimal" value="${esc(m.precio ?? '')}"></td>
-        <td><button type="button" class="small" data-del title="Quitar">✕</button></td>
-      </tr>`).join('') || '<tr><td colspan="4" class="muted">Sin materiales</td></tr>';
+        <td><input data-k="nombre" value="${esc(m.nombre)}" placeholder="Material" aria-label="Material"></td>
+        <td><input data-k="sitio" value="${esc(m.sitio)}" placeholder="Sitio de compra" aria-label="Sitio de compra"></td>
+        <td><input data-k="precio" type="number" min="0" step="0.01" inputmode="decimal" value="${esc(m.precio ?? '')}" placeholder="€" aria-label="Precio en euros"></td>
+        <td><button type="button" class="small" data-del aria-label="Quitar material">✕</button></td>
+      </tr>`).join('') || '<tr><td colspan="4">Sin materiales</td></tr>';
     $rows.querySelectorAll('input').forEach((inp) => {
       inp.oninput = () => { materiales[inp.closest('tr').dataset.i][inp.dataset.k] = inp.value; drawTotals(); };
     });
@@ -142,13 +156,22 @@ export function viewPartForm(editId) {
     const c = collect();
     const t = partTotals({ ...c, materialesLista: c.materiales }, cfg);
     f.querySelector('#totals').innerHTML = `
-      <div><span>Materiales</span><strong>${eur(t.importeMateriales)}</strong></div>
-      <div><span>Horas (${String(c.horas).replace('.', ',')} × ${eur(t.precioHora)})</span><strong>${eur(t.importeHoras)}</strong></div>
-      <div><span>Desplazamiento</span><strong>${eur(t.importeDesplazamiento)}</strong></div>
-      <div class="grand"><span>Total</span><strong>${eur(t.total)}</strong></div>`;
+      <div class="r"><span class="rl">Materiales</span><span class="amt">${eur(t.importeMateriales)}</span></div>
+      <div class="r"><span class="rl">Horas <span class="muted">${String(c.horas).replace('.', ',')} × ${eur(t.precioHora)}</span></span><span class="amt">${eur(t.importeHoras)}</span></div>
+      <div class="r"><span class="rl">Desplazamiento</span><span class="amt">${eur(t.importeDesplazamiento)}</span></div>
+      <div class="r total"><span class="rl">Total <span class="muted">sin IVA</span></span><span class="amt">${eur(t.total)}</span></div>`;
+    f.querySelector('#grand').textContent = eur(t.total);
+    f.querySelector('#mat-sum').textContent = t.importeMateriales ? eur(t.importeMateriales) : '';
   };
   fields.horas.oninput = drawTotals;
-  fields.desplazamiento.onchange = drawTotals;
+  f.addEventListener('change', drawTotals);
+  f.querySelectorAll('[data-step]').forEach((b) => {
+    b.onclick = () => {
+      const cur = Number(String(fields.horas.value).replace(',', '.')) || 0;
+      fields.horas.value = Math.min(24, Math.max(0, cur + Number(b.dataset.step)));
+      drawTotals();
+    };
+  });
   renderMats();
   drawTotals();
 
@@ -208,11 +231,11 @@ export function viewPartForm(editId) {
       numero: editing ? editing.numero : '', trabajador: editing ? editing.trabajador : store.session().user.nombre,
       trabajadorId: editing ? editing.trabajadorId : store.session().user.id
     };
-    f.querySelectorAll('.actions button').forEach((b) => { b.disabled = true; });
+    f.querySelectorAll('button').forEach((b) => { b.disabled = true; });
     const r = await saveLocal(entry);
     if (!r.ok) {
       toast(r.error, 'error');
-      f.querySelectorAll('.actions button').forEach((b) => { b.disabled = false; });
+      f.querySelectorAll('button').forEach((b) => { b.disabled = false; });
       return;
     }
     if (r.offline) toast('Guardado en la tablet. Se enviará al volver la conexión.');
@@ -249,50 +272,45 @@ export async function viewPart(id) {
   const signed = e.estado === 'hecho' || e.estado === 'facturado';
   const desp = e.desplazamiento && cfg.desplazamientos[e.desplazamiento];
 
+  const tipos = cfg.workTypes.includes(e.tipo) || !e.tipo ? cfg.workTypes : [...cfg.workTypes, e.tipo];
   $v.innerHTML = `
-    <article class="card parte">
-      <header class="parte-head">
-        <div><span class="lbl">Fecha</span><strong>${esc(fmtDate(e.fecha))}</strong></div>
-        <div><span class="lbl">Hecho por</span><strong>${esc(e.trabajador || store.session().user.nombre)}</strong></div>
-        <div><span class="lbl">Nº</span><strong class="num">${esc(e.numero || '—')}</strong></div>
-      </header>
-      <div class="row between"><span></span>${ESTADO_TAG[e.estado] || ''}</div>
-      <section>
-        <div><span class="lbl">Cliente</span> ${esc(e.cliente || '')}</div>
-        <div><span class="lbl">Dirección</span> ${esc(e.direccion || '')}</div>
-      </section>
-      <section><span class="lbl">Tipo de trabajo</span> ${(cfg.workTypes).map((tp) => `<span class="chk ${tp === e.tipo ? 'on' : ''}">${tp === e.tipo ? '☑' : '☐'} ${esc(tp)}</span>`).join(' ')}</section>
-      <section><span class="lbl">Descripción del trabajo</span><div class="box">${esc(e.descripcion || '') || '&nbsp;'}</div></section>
-      <section class="line">
-        <div class="grow"><span class="lbl">Materiales utilizados</span>
-          ${t.materiales.length ? `<table class="table data"><tbody>${t.materiales.map((m) => `<tr><td>${esc(m.nombre)}</td><td class="muted">${esc(m.sitio || '')}</td><td class="num">${eur(m.precio)}</td></tr>`).join('')}</tbody></table>` : '<div class="box muted">Sin materiales</div>'}
-        </div>
-        <div class="sub">${eur(t.importeMateriales)}</div>
-      </section>
-      <section class="line">
-        <div class="grow"><span class="lbl">Horas trabajadas</span> <strong>${String(e.horas || 0).replace('.', ',')}</strong> h × ${eur(t.precioHora)}/h</div>
-        <div class="sub">${eur(t.importeHoras)}</div>
-      </section>
-      <section class="line">
-        <div class="grow"><span class="lbl">Desplazamiento</span> ${desp ? esc(desp.label) : 'Sin desplazamiento'}</div>
-        <div class="sub">${eur(t.importeDesplazamiento)}</div>
-      </section>
-      <section class="line total"><div class="grow">Total <small class="muted">(IVA no incluido)</small></div><div class="sub">${eur(t.total)}</div></section>
-      <section class="line sign-row">
-        <div class="grow"><span class="lbl">Notas</span><div class="box">${esc(e.notas || '') || '&nbsp;'}</div></div>
-        <div class="firma">
-          <span class="lbl">Firma del cliente</span>
-          ${signed ? `<div id="firma-img" class="box sig">Cargando firma…</div><small class="muted">${esc(e.firmante || '')} ${e.firmadoEn ? '· ' + esc(new Date(e.firmadoEn).toLocaleString('es-ES')) : ''}</small>`
-            : `<canvas id="pad" class="pad"></canvas>
-               <div class="row between"><input id="firmante" placeholder="Nombre de quien firma (opcional)"><button type="button" class="small" id="clear">Borrar firma</button></div>`}
-        </div>
-      </section>
-      ${queued ? '<p class="muted">Este parte aún no se ha enviado al servidor (sin conexión).</p>' : ''}
-      <div class="actions wrap">
-        <button type="button" id="back">Volver</button>
-        ${!signed ? '<button type="button" id="edit">Editar parte</button><button type="button" class="primary" id="sign">Firmar parte</button>' : ''}
-        ${signed && isAdmin && e.estado === 'hecho' ? '<button type="button" id="reopen">Reabrir (quitar firma)</button>' : ''}
+    <article class="parte">
+      <div class="page-head"><h1>Parte Nº ${esc(e.numero || '—')}</h1>${queued ? '<span class="tag warn">Sin enviar</span>' : (ESTADO_TAG[e.estado] || '')}</div>
+      <div class="g">
+        <div class="r"><span class="rl">Fecha</span><span>${esc(fmtDate(e.fecha))}</span></div>
+        <div class="r"><span class="rl">Hecho por</span><span>${esc(e.trabajador || store.session().user.nombre)}</span></div>
+        <div class="r"><span class="rl">Cliente</span><strong>${esc(e.cliente || '')}</strong></div>
+        <div class="r"><span class="rl">Dirección</span><span class="muted" style="text-align:right">${esc(e.direccion || '—')}</span></div>
+        <div class="r"><span class="rl">Tipo</span><span class="chks">${tipos.map((tp) => `<span class="chk ${tp === e.tipo ? 'on' : ''}">${tp === e.tipo ? '☑' : '☐'} ${esc(tp)}</span>`).join('')}</span></div>
       </div>
+
+      <div class="gt">Descripción del trabajo</div>
+      <div class="g"><div class="r full pre">${esc(e.descripcion || '') || '<span class="muted">Sin descripción</span>'}</div></div>
+
+      <div class="gt">Importe</div>
+      <div class="g">
+        ${t.materiales.map((m) => `<div class="r"><span class="rl">${esc(m.nombre)}${m.sitio ? `<span class="sub2">${esc(m.sitio)}</span>` : ''}</span><span class="amt">${eur(m.precio)}</span></div>`).join('') || '<div class="r"><span class="rl muted">Sin materiales</span><span class="amt">0,00 €</span></div>'}
+        <div class="r"><span class="rl">Horas trabajadas <span class="muted">${String(e.horas || 0).replace('.', ',')} h × ${eur(t.precioHora)}</span></span><span class="amt">${eur(t.importeHoras)}</span></div>
+        <div class="r"><span class="rl">Desplazamiento <span class="muted">${desp ? esc(desp.label.toLowerCase()) : 'no'}</span></span><span class="amt">${eur(t.importeDesplazamiento)}</span></div>
+        <div class="r total"><span class="rl">Total <span class="muted">sin IVA</span></span><span class="amt">${eur(t.total)}</span></div>
+      </div>
+
+      ${e.notas ? `<div class="gt">Notas</div><div class="g"><div class="r full pre">${esc(e.notas)}</div></div>` : ''}
+
+      <div class="gt">Firma del cliente</div>
+      <div class="g">
+        ${signed ? `<div id="firma-img" class="sig"><div class="skel" style="width:60%"><i></i></div></div><div class="r"><span class="rl muted">${esc(e.firmante || 'Firmado')}</span><span class="muted">${e.firmadoEn ? esc(new Date(e.firmadoEn).toLocaleString('es-ES', { dateStyle: 'short', timeStyle: 'short' })) : ''}</span></div>`
+          : `<canvas id="pad" class="pad" aria-label="Firma aquí con el dedo"></canvas>
+             <div class="r"><input id="firmante" class="grow-in" placeholder="Nombre de quien firma (opcional)"><button type="button" class="link" id="clear">Borrar firma</button></div>`}
+      </div>
+
+      <div class="g">
+        ${!signed ? '<button type="button" class="rowbtn" id="edit">Editar parte</button>' : ''}
+        ${signed && isAdmin && e.estado === 'hecho' ? '<button type="button" class="rowbtn danger" id="reopen">Reabrir y quitar la firma</button>' : ''}
+        <button type="button" class="rowbtn" id="back">Volver</button>
+      </div>
+
+      ${!signed ? `<div class="actionbar"><div class="tot">Total sin IVA<b>${eur(t.total)}</b></div><button type="button" class="primary" id="sign">Firmar parte</button></div>` : ''}
     </article>`;
 
   $v.querySelector('#back').onclick = () => { if (history.length > 1) history.back(); else location.hash = '#/partes'; };
@@ -395,30 +413,23 @@ export async function viewMyParts() {
     const weekTotal = all.filter((e) => e.fecha >= ws && e.estado !== 'por_hacer').reduce((s, e) => s + Number(e.horas || 0), 0);
     const cfg = store.config();
     $v.innerHTML = `
-      <section class="card">
-        <div class="row between">
-          <h1>Mis partes</h1>
-          <strong class="total">Esta semana: ${fmtHours(weekTotal)}</strong>
-        </div>
-        <div class="seg">
-          ${[['por_hacer', 'Por hacer'], ['por_firmar', 'Por firmar'], ['hecho', 'Hechos']].map(([k, l]) => `<button type="button" data-f="${k}" class="${k === myFilter ? 'on' : ''}">${l} <span class="count">${counts[k] || 0}</span></button>`).join('')}
-        </div>
-        ${loading ? '<p class="muted">Actualizando…</p>' : ''}
-        ${list.length ? '' : '<p class="muted">No hay partes aquí.</p>'}
-        <ul class="entries">
+      <div class="page-head"><h1>Mis partes</h1><span class="muted">Esta semana · <strong class="num" style="color:var(--text)">${fmtHours(weekTotal)}</strong></span></div>
+      <div class="seg">
+        ${[['por_hacer', 'Por hacer'], ['por_firmar', 'Por firmar'], ['hecho', 'Hechos']].map(([k, l]) => `<button type="button" data-f="${k}" class="${k === myFilter ? 'on' : ''}">${l}<span class="count">${counts[k] || 0}</span></button>`).join('')}
+      </div>
+      <div class="g">
+        ${list.length ? `<ul class="entries">
           ${list.map((e) => `
             <li>
               <a href="#/${e.estado === 'por_hacer' ? 'editar' : 'parte'}/${encodeURIComponent(e.id)}">
-                <div class="row between">
-                  <strong>${e.numero ? 'Nº ' + esc(e.numero) + ' · ' : ''}${esc(fmtDate(e.fecha))} · ${fmtHours(e.horas || 0)}</strong>
-                  ${e._error ? `<span class="tag error">Error: ${esc(e._error)}</span>` : e._local ? '<span class="tag warn">Sin enviar</span>' : (ESTADO_TAG[e.estado] || '')}
-                </div>
-                <div>${esc(e.cliente || '')} <span class="muted">(${esc(e.tipo || '')})</span> · <strong>${eur(partTotals(e, cfg).total)}</strong></div>
-                <div class="muted">${esc(e.direccion || '')}</div>
+                <div class="l1"><strong class="num">${e.numero ? esc(e.numero) : '—'}</strong><span class="clip">${esc(e.cliente || 'Sin cliente')}</span><span class="amt">${eur(partTotals(e, cfg).total)}</span></div>
+                <div class="l2"><span>${esc(fmtDate(e.fecha))} · ${fmtHours(e.horas || 0)} · ${esc(e.tipo || '')}</span>
+                  ${e._error ? `<span class="tag error">Error: ${esc(e._error)}</span>` : e._local ? '<span class="tag warn">Sin enviar</span>' : (ESTADO_TAG[e.estado] || '')}</div>
               </a>
             </li>`).join('')}
-        </ul>
-      </section>`;
+        </ul>` : loading ? '<div class="skel"><i></i><i></i><i></i></div>'
+          : `<div class="empty"><p>${{ por_hacer: 'No tienes borradores.', por_firmar: 'No hay partes esperando firma.', hecho: 'Aún no hay partes firmados.' }[myFilter]}</p><a href="#/nuevo">Nuevo parte</a></div>`}
+      </div>`;
     $v.querySelectorAll('[data-f]').forEach((b) => { b.onclick = () => { myFilter = b.dataset.f; render(false); }; });
   };
   render(true);

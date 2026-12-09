@@ -65,7 +65,8 @@ async function viewLogin() {
   const render = (error = '') => {
     $view.innerHTML = `
       <section class="card narrow">
-        <h1>Entrar</h1>
+        <p class="login-brand">PARTIO</p>
+        <p class="login-sub">Partes de trabajo</p>
         <label>¿Quién eres?
           <select id="worker">
             ${workers.length ? '' : '<option value="">Cargando…</option>'}

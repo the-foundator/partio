@@ -53,9 +53,12 @@ Sin clave de Holded, **Exportar CSV** descarga las mismas líneas y **Marcar com
 4. Cada vez que se fusiona algo en `main`, la app se prueba y se publica sola. Para publicar a mano: *Actions → Publicar en GitHub Pages → Run workflow*.
 5. Abre la web, entra como **Administrador** con el PIN **1234** y cámbialo enseguida en *Ajustes*. Después añade a los técnicos (con su PIN) y los trabajos abiertos.
 
-## Instalar en la tablet
+## Instalar en la tablet o el móvil
 
-Abre la web en Chrome (Android) o Safari (iPad) y elige **Añadir a pantalla de inicio**. La app se abrirá como una aplicación normal y funcionará sin cobertura: los partes (y las firmas) se guardan en la tablet y se envían solas al volver la conexión.
+- **iPhone / iPad:** abre la web en **Safari**, pulsa el botón de compartir y elige **Añadir a pantalla de inicio**. Se abre a pantalla completa, sin barras de Safari.
+- **Android:** abre la web en Chrome, menú ⋮ y **Instalar aplicación** (o *Añadir a pantalla de inicio*).
+
+Funciona sin cobertura: los partes (y las firmas) se guardan en el aparato y se envían solos al volver la conexión.
 
 ## Desarrollo
 

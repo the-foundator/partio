@@ -53,7 +53,7 @@ export const ESTADO_TAG = {
   por_hacer: '<span class="tag warn">Por hacer</span>',
   por_firmar: '<span class="tag">Por firmar</span>',
   hecho: '<span class="tag ok">Hecho</span>',
-  facturado: '<span class="tag ok">Facturado</span>'
+  facturado: '<span class="tag gray">Facturado</span>'
 };
 
 const r2 = (n) => Math.round(Number(n) * 100) / 100;

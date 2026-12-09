@@ -17,13 +17,13 @@ const partsFilter = { estado: '', trabajadorId: '', trabajoId: '', desde: '', ha
 
 export async function viewAllParts() {
   const $v = $view();
-  $v.innerHTML = '<section class="card"><h1>Todos los partes</h1><p class="muted">Cargando…</p></section>';
+  $v.innerHTML = '<h1>Todos los partes</h1><section class="card"><div class="skel" aria-label="Cargando"><i></i><i></i><i></i></div></section>';
   let list;
   let ws;
   try {
     [ws, list] = await Promise.all([workers(), call('listEntries', { filter: partsFilter }), fetchConfig().catch(() => {})]);
   } catch (err) {
-    $v.innerHTML = `<section class="card"><h1>Todos los partes</h1><p class="error">${esc(err.message)}</p></section>`;
+    $v.innerHTML = `<h1>Todos los partes</h1><section class="card"><div class="error"><span>${esc(err.message)}</span><button type="button" class="small" data-retry>Reintentar</button></div></section>`;
     return;
   }
   if (!isCurrent('todos')) return;
@@ -35,8 +35,8 @@ export async function viewAllParts() {
   const opt = (v, label, cur) => `<option value="${esc(v)}" ${v === cur ? 'selected' : ''}>${esc(label)}</option>`;
 
   $v.innerHTML = `
+    <h1>Todos los partes</h1>
     <section class="card">
-      <h1>Todos los partes</h1>
       <div class="filters">
         <label>Estado
           <select data-f="estado">
@@ -53,23 +53,19 @@ export async function viewAllParts() {
         <label>Desde <input type="date" data-f="desde" value="${esc(partsFilter.desde)}"></label>
         <label>Hasta <input type="date" data-f="hasta" value="${esc(partsFilter.hasta)}"></label>
       </div>
-      <div class="row between bar"><span></span><strong class="total">${list.length} partes · ${fmtHours(horas)} · ${eur(total)}</strong></div>
-      ${list.length ? '' : '<p class="muted">No hay partes con estos filtros.</p>'}
-      <ul class="entries">
+    </section>
+    <div class="gt"><span>${list.length} partes · ${fmtHours(horas)}</span><span class="num">${eur(total)}</span></div>
+    <div class="g">
+      ${list.length ? `<ul class="entries">
         ${list.map((e) => `
           <li>
             <a href="#/${e.estado === 'por_hacer' ? 'editar' : 'parte'}/${encodeURIComponent(e.id)}">
-              <div class="row between">
-                <strong>Nº ${esc(e.numero || '—')} · ${esc(fmtDate(e.fecha))} · ${fmtHours(e.horas || 0)} · ${esc(e.trabajador)}</strong>
-                ${ESTADO_TAG[e.estado] || ''}
-              </div>
-              <div>${esc(e.cliente)} <span class="muted">(${esc(e.tipo)})</span> · <strong>${eur(partTotals(e, cfg).total)}</strong></div>
-              <div class="muted">${esc(e.direccion)}</div>
-              ${e.facturaHolded ? `<div class="muted">Factura: ${esc(e.facturaHolded)}</div>` : ''}
+              <div class="l1"><strong class="num">${esc(e.numero || '—')}</strong><span class="clip">${esc(e.cliente)}</span><span class="amt">${eur(partTotals(e, cfg).total)}</span></div>
+              <div class="l2"><span>${esc(fmtDate(e.fecha))} · ${fmtHours(e.horas || 0)} · ${esc(e.trabajador)}${e.facturaHolded ? ` · Factura ${esc(e.facturaHolded)}` : ''}</span>${ESTADO_TAG[e.estado] || ''}</div>
             </a>
           </li>`).join('')}
-      </ul>
-    </section>`;
+      </ul>` : '<div class="empty"><p>No hay partes con estos filtros.</p></div>'}
+    </div>`;
   $v.querySelectorAll('[data-f]').forEach((el) => {
     el.onchange = () => { partsFilter[el.dataset.f] = el.value; viewAllParts(); };
   });
@@ -120,10 +116,10 @@ function groupTable(title, list, keyFn, cfg) {
 export async function viewSummary() {
   const $v = $view();
   const [desde, hasta] = periodRange(summaryPeriod);
-  $v.innerHTML = '<section class="card"><h1>Resumen</h1><p class="muted">Cargando…</p></section>';
+  $v.innerHTML = '<h1>Resumen</h1><section class="card"><div class="skel" aria-label="Cargando"><i></i><i></i><i></i></div></section>';
   let list;
   try { list = await call('listEntries', { filter: { desde, hasta } }); } catch (err) {
-    $v.innerHTML = `<section class="card"><h1>Resumen</h1><p class="error">${esc(err.message)}</p></section>`;
+    $v.innerHTML = `<h1>Resumen</h1><section class="card"><div class="error"><span>${esc(err.message)}</span><button type="button" class="small" data-retry>Reintentar</button></div></section>`;
     return;
   }
   if (!isCurrent('resumen')) return;
@@ -133,11 +129,8 @@ export async function viewSummary() {
   const hours = list.reduce((s, e) => s + Number(e.horas || 0), 0);
   const periods = [['semana', 'Esta semana'], ['semana-ant', 'Semana pasada'], ['mes', 'Este mes'], ['mes-ant', 'Mes pasado'], ['anio', 'Este año']];
   $v.innerHTML = `
+    <div class="page-head"><h1>Resumen</h1><select id="period">${periods.map(([k, l]) => `<option value="${k}" ${k === summaryPeriod ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
     <section class="card">
-      <div class="row between">
-        <h1>Resumen</h1>
-        <select id="period">${periods.map(([k, l]) => `<option value="${k}" ${k === summaryPeriod ? 'selected' : ''}>${l}</option>`).join('')}</select>
-      </div>
       <p class="muted">Del ${esc(fmtDate(desde))} al ${esc(fmtDate(hasta))}. Importes sin IVA.</p>
       <div class="stats">
         <div class="stat"><span>Horas trabajadas</span><strong>${fmtHours(hours)}</strong></div>
@@ -156,8 +149,8 @@ export async function viewSummary() {
 export async function viewJobs() {
   const $v = $view();
   $v.innerHTML = `
-    <section class="card" id="jobs-card"><h1>Trabajos abiertos</h1><p class="muted">Cargando…</p></section>
-    <section class="card" id="holded-card"><h2>Abrir trabajo desde un presupuesto de Holded</h2><p class="muted">Cargando presupuestos…</p></section>`;
+    <h1>Trabajos</h1><section class="card" id="jobs-card"><h2>Trabajos abiertos</h2><div class="skel" aria-label="Cargando"><i></i><i></i><i></i></div></section>
+    <section class="card" id="holded-card"><h2>Abrir trabajo desde un presupuesto de Holded</h2><div class="skel" aria-label="Cargando"><i></i><i></i></div></section>`;
   try { await fetchConfig(); } catch (err) { toast(err.message, 'error'); }
   if (!isCurrent('trabajos')) return;
   renderJobs($v.querySelector('#jobs-card'));
@@ -167,8 +160,8 @@ export async function viewJobs() {
 function renderJobs($el) {
   const jobs = store.config().jobs;
   $el.innerHTML = `
-    <h1>Trabajos abiertos</h1>
-    <p class="muted">Los técnicos eligen el trabajo de esta lista al registrar una visita.</p>
+    <h2>Trabajos abiertos</h2>
+    <p class="muted">Los técnicos eligen el trabajo de esta lista al hacer un parte.</p>
     <table class="table">
       <thead><tr><th>Trabajo</th><th>Cliente</th><th>Dirección</th><th>Presupuesto</th><th></th></tr></thead>
       <tbody>
@@ -230,7 +223,7 @@ async function renderEstimates($el) {
             <td>${esc(e.cliente)}</td>
             <td class="clip">${esc(e.descripcion)}</td>
             <td>${esc(EST_STATUS[e.estado] || e.estado || '')}</td>
-            <td>${e.trabajoId ? '<span class="tag ok">Abierto</span>' : `<button class="small primary" data-est="${esc(e.id)}">Abrir trabajo</button>`}</td>
+            <td>${e.trabajoId ? '<span class="tag ok">Abierto</span>' : `<button class="small" data-est="${esc(e.id)}">Abrir trabajo</button>`}</td>
           </tr>`).join('')}
       </tbody>
     </table>`;
@@ -249,13 +242,13 @@ async function renderEstimates($el) {
 // ---------------------------------------------------------------- ajustes de administración
 
 export async function renderAdminSettings($el) {
-  $el.innerHTML = '<section class="card"><p class="muted">Cargando administración…</p></section>';
+  $el.innerHTML = '<section class="card"><div class="skel" aria-label="Cargando"><i></i><i></i><i></i></div></section>';
   let ws, sheet, holded;
   try {
     workersCache = null;
     [ws, sheet, holded] = await Promise.all([workers(), call('sheetUrl'), call('holdedStatus')]);
   } catch (err) {
-    $el.innerHTML = `<section class="card"><p class="error">${esc(err.message)}</p></section>`;
+    $el.innerHTML = `<section class="card"><div class="error"><span>${esc(err.message)}</span><button type="button" class="small" data-retry>Reintentar</button></div></section>`;
     return;
   }
   const holdedText = !holded.configured ? '<span class="tag warn">Sin conectar</span>'
@@ -295,7 +288,7 @@ export async function renderAdminSettings($el) {
     </section>
     <section class="card">
       <h2>Hoja de datos</h2>
-      <p>Todas las visitas están en <a href="${esc(sheet.url)}" target="_blank" rel="noopener">la hoja de Google “Partio datos”</a>.</p>
+      <p>Todos los partes están en <a href="${esc(sheet.url)}" target="_blank" rel="noopener">la hoja de Google “Partio datos”</a>.</p>
     </section>`;
 
   $el.querySelector('#holded-form').onsubmit = async (ev) => {
@@ -364,12 +357,12 @@ function downloadCsv(filename, lines, ivaPct) {
 
 export async function viewBilling() {
   const $v = $view();
-  $v.innerHTML = '<section class="card"><h1>Facturación</h1><p class="muted">Cargando…</p></section>';
+  $v.innerHTML = '<h1>Facturación</h1><section class="card"><div class="skel" aria-label="Cargando"><i></i><i></i><i></i></div></section>';
   let done;
   try {
     [done] = await Promise.all([call('listEntries', { filter: { estado: 'hecho' } }), fetchConfig().catch(() => {})]);
   } catch (err) {
-    $v.innerHTML = `<section class="card"><h1>Facturación</h1><p class="error">${esc(err.message)}</p></section>`;
+    $v.innerHTML = `<h1>Facturación</h1><section class="card"><div class="error"><span>${esc(err.message)}</span><button type="button" class="small" data-retry>Reintentar</button></div></section>`;
     return;
   }
   if (!isCurrent('facturacion')) return;
@@ -388,8 +381,8 @@ export async function viewBilling() {
   const g = groups.get(billing.key);
 
   $v.innerHTML = `
+    <h1>Facturación</h1>
     <section class="card">
-      <h1>Facturación</h1>
       ${groups.size ? `
       <label>Cliente con partes firmados sin facturar
         <select id="group">

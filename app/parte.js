@@ -48,10 +48,14 @@ export function viewPartForm(editId) {
   $v.innerHTML = `
     <form id="entry-form" novalidate>
       <div class="page-head">
-        <h1>${editing ? 'Editar parte' : 'Nuevo parte'}</h1>
+        <h1>${editing ? (editing.asignadoPor && editing.estado === 'por_hacer' ? 'Rellenar trabajo' : 'Editar parte') : 'Nuevo parte'}</h1>
         ${editing && editing.numero ? `<span class="muted num">Nº ${esc(editing.numero)}</span>` : ''}
       </div>
       ${editing && editing.trabajador && editing.trabajadorId !== store.session().user.id ? `<p class="muted">Parte de <strong>${esc(editing.trabajador)}</strong></p>` : ''}
+      ${editing && editing.asignadoPor ? `<div class="g">
+        <div class="r"><span class="rl">${editing.clase === 'sat' ? 'Orden SAT' : 'Trabajo asignado'}</span><span class="muted">${esc(fmtDate(editing.fecha))}</span></div>
+        ${editing.telefono ? `<a class="r" href="tel:${esc(String(editing.telefono).replace(/[^\d+]/g, ''))}"><span class="rl">Llamar al cliente</span><span class="num">${esc(editing.telefono)}</span></a>` : ''}
+      </div>` : ''}
       ${editing && editing.estado === 'hecho' ? '<p class="error">Este parte ya está firmado. Si lo cambias, el cliente tendrá que volver a firmarlo.</p>' : ''}
 
       <div class="gt">Cliente</div>
@@ -103,7 +107,7 @@ export function viewPartForm(editId) {
       <div class="g">
         <button type="button" class="rowbtn" id="draft">Guardar como borrador</button>
         ${editing ? '<button type="button" class="rowbtn" id="cancel">Cancelar cambios</button>' : ''}
-        ${editing && editing.estado !== 'hecho' ? '<button type="button" class="rowbtn danger" id="delete">Borrar parte</button>' : ''}
+        ${editing && editing.estado !== 'hecho' && (!editing.asignadoPor || isAdmin) ? '<button type="button" class="rowbtn danger" id="delete">Borrar parte</button>' : ''}
       </div>
 
       <div class="actionbar">

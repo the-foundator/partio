@@ -1,0 +1,48 @@
+const $toast = document.getElementById('toast');
+
+// ---------------------------------------------------------------- utilidades
+
+export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+export const today = () => new Date().toLocaleDateString('sv-SE'); // AAAA-MM-DD en hora local
+export const nowTime = () => new Date().toTimeString().slice(0, 5);
+export const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : 'id-' + Date.now() + '-' + Math.random().toString(16).slice(2));
+export const fmtHours = (h) => Number(h).toLocaleString('es-ES', { maximumFractionDigits: 2 }) + ' h';
+export const fmtDate = (d) => {
+  const [y, m, day] = String(d).split('-').map(Number);
+  if (!y) return d;
+  return new Date(y, m - 1, day).toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric', month: 'short' });
+};
+
+export function hoursBetween(a, b) {
+  if (!a || !b) return '';
+  const [h1, m1] = a.split(':').map(Number);
+  const [h2, m2] = b.split(':').map(Number);
+  let mins = h2 * 60 + m2 - (h1 * 60 + m1);
+  if (mins < 0) mins += 24 * 60;
+  return Math.round((mins / 60) * 100) / 100;
+}
+
+let toastTimer;
+export function toast(msg, kind = '') {
+  $toast.textContent = msg;
+  $toast.className = 'toast ' + kind;
+  $toast.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { $toast.hidden = true; }, 3500);
+}
+
+export function weekStart(d = new Date()) {
+  const x = new Date(d);
+  x.setDate(x.getDate() - ((x.getDay() + 6) % 7));
+  return x.toLocaleDateString('sv-SE');
+}
+
+
+export const monthStart = (d = new Date()) => new Date(d.getFullYear(), d.getMonth(), 1).toLocaleDateString('sv-SE');
+export const addDays = (iso, n) => {
+  const [y, m, d] = iso.split('-').map(Number);
+  return new Date(y, m - 1, d + n).toLocaleDateString('sv-SE');
+};
+
+// Visitas vistas en pantalla (propias o, para el administrador, de todos), para poder editarlas.
+export const entryCache = new Map();

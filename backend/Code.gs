@@ -12,7 +12,8 @@ var SHEETS = {
   workers: { name: 'Trabajadores', cols: ['id', 'nombre', 'rol', 'pinHash', 'salt', 'activo', 'creado'] },
   jobs: {
     name: 'Trabajos',
-    cols: ['id', 'nombre', 'cliente', 'direccion', 'holdedContactId', 'holdedEstimateId', 'estado', 'creado']
+    cols: ['id', 'nombre', 'cliente', 'direccion', 'holdedContactId', 'holdedEstimateId', 'estado', 'creado',
+      'presupuesto', 'holdedInvoiceId', 'factura']
   },
   entries: {
     name: 'Visitas',
@@ -268,7 +269,10 @@ var ACTIONS = {
         holdedContactId: String(j.holdedContactId || (found ? found.obj.holdedContactId : '')),
         holdedEstimateId: String(j.holdedEstimateId || (found ? found.obj.holdedEstimateId : '')),
         estado: j.estado === 'cerrado' ? 'cerrado' : 'abierto',
-        creado: found ? found.obj.creado : new Date().toISOString()
+        creado: found ? found.obj.creado : new Date().toISOString(),
+        presupuesto: String(j.presupuesto || (found ? found.obj.presupuesto : '')),
+        holdedInvoiceId: found ? found.obj.holdedInvoiceId : '',
+        factura: found ? found.obj.factura : ''
       };
       if (found) writeRow_('jobs', found.row, row);
       else appendRow_('jobs', row);
@@ -276,8 +280,173 @@ var ACTIONS = {
     });
   } },
 
-  sheetUrl: { admin: true, fn: function () { return { url: spreadsheet_().getUrl() }; } }
+  sheetUrl: { admin: true, fn: function () { return { url: spreadsheet_().getUrl() }; } },
+
+  /* --- Revisión ------------------------------------------------------ */
+
+  listEntries: { admin: true, fn: function (req) {
+    var f = req.filter || {};
+    return readAll_('entries')
+      .map(cleanEntry_)
+      .filter(function (e) {
+        return (!f.estado || e.estado === f.estado) &&
+          (!f.trabajadorId || e.trabajadorId === f.trabajadorId) &&
+          (!f.trabajoId || e.trabajoId === f.trabajoId) &&
+          (!f.desde || e.fecha >= f.desde) &&
+          (!f.hasta || e.fecha <= f.hasta);
+      })
+      .sort(function (a, b) { return (b.fecha + b.inicio).localeCompare(a.fecha + a.inicio); });
+  } },
+
+  setEntriesStatus: { admin: true, fn: function (req) {
+    var estado = req.estado;
+    if (estado !== 'aprobada' && estado !== 'pendiente') throw new AppError('Estado no válido');
+    var ids = {};
+    (req.ids || []).forEach(function (id) { ids[id] = true; });
+    return withLock_(function () {
+      var sh = sheet_('entries');
+      var cols = SHEETS.entries.cols;
+      var last = sh.getLastRow();
+      if (last < 2) return { changed: 0 };
+      var range = sh.getRange(2, 1, last - 1, cols.length);
+      var values = range.getValues();
+      var iEstado = cols.indexOf('estado');
+      var iMod = cols.indexOf('modificado');
+      var now = new Date().toISOString();
+      var changed = 0;
+      values.forEach(function (r) {
+        if (ids[r[0]] && r[iEstado] !== 'facturada' && r[iEstado] !== estado) {
+          r[iEstado] = estado;
+          r[iMod] = now;
+          changed++;
+        }
+      });
+      if (changed) range.setNumberFormat('@').setValues(values);
+      return { changed: changed };
+    });
+  } },
+
+  /* --- Holded -------------------------------------------------------- */
+
+  holdedStatus: { admin: true, fn: function () {
+    var key = holdedKey_();
+    if (!key) return { configured: false };
+    try {
+      holded_('get', '/estimates', { limit: 1 });
+      return { configured: true, ok: true };
+    } catch (err) {
+      return { configured: true, ok: false, error: err.message };
+    }
+  } },
+
+  setHoldedKey: { admin: true, fn: function (req) {
+    var key = String(req.key || '').trim();
+    var props = PropertiesService.getScriptProperties();
+    if (!key) {
+      props.deleteProperty('HOLDED_API_KEY');
+      return { configured: false };
+    }
+    props.setProperty('HOLDED_API_KEY', key);
+    try {
+      holded_('get', '/estimates', { limit: 1 });
+    } catch (err) {
+      props.deleteProperty('HOLDED_API_KEY');
+      throw new AppError('Holded no acepta esta clave: ' + err.message);
+    }
+    return { configured: true, ok: true };
+  } },
+
+  holdedEstimates: { admin: true, fn: function (req) {
+    var params = { limit: 50, sort: '-date' };
+    if (req.status) params.status = req.status;
+    var res = holded_('get', '/estimates', params);
+    var used = {};
+    readAll_('jobs').forEach(function (j) { if (j.holdedEstimateId) used[j.holdedEstimateId] = j.id; });
+    return (res.items || []).map(function (e) {
+      return {
+        id: e.id, numero: e.document_number, cliente: e.contact_name, contactId: e.contact_id,
+        descripcion: e.description || '', fecha: e.date, total: e.total, estado: e.status,
+        trabajoId: used[e.id] || ''
+      };
+    });
+  } },
+
+  jobFromEstimate: { admin: true, fn: function (req) {
+    var est = holded_('get', '/estimates/' + encodeURIComponent(req.estimateId));
+    est = est.data || est;
+    var direccion = '';
+    try {
+      var c = holded_('get', '/contacts/' + encodeURIComponent(est.contact_id));
+      direccion = formatAddress_(c.data || c);
+    } catch (err) {
+      // La dirección es opcional.
+    }
+    return withLock_(function () {
+      var existing = readAll_('jobs').filter(function (j) { return j.holdedEstimateId === est.id; })[0];
+      if (existing) return existing;
+      var row = {
+        id: Utilities.getUuid(),
+        nombre: est.description ? String(est.description).slice(0, 80) : 'Presupuesto ' + (est.document_number || ''),
+        cliente: est.contact_name || '',
+        direccion: direccion,
+        holdedContactId: est.contact_id || '',
+        holdedEstimateId: est.id,
+        estado: 'abierto',
+        creado: new Date().toISOString(),
+        presupuesto: est.document_number || '',
+        holdedInvoiceId: '',
+        factura: ''
+      };
+      appendRow_('jobs', row);
+      return row;
+    });
+  } }
 };
+
+/* ------------------------------------------------------------------ */
+/* Holded                                                              */
+/* ------------------------------------------------------------------ */
+
+var HOLDED_BASE = 'https://api.holded.com/api/v2';
+
+function holdedKey_() {
+  return PropertiesService.getScriptProperties().getProperty('HOLDED_API_KEY');
+}
+
+function holded_(method, path, params, body) {
+  var key = holdedKey_();
+  if (!key) throw new AppError('Falta la clave de la API de Holded (Ajustes)', 'holded_key');
+  var qs = params ? Object.keys(params).map(function (k) {
+    return encodeURIComponent(k) + '=' + encodeURIComponent(params[k]);
+  }).join('&') : '';
+  var opts = {
+    method: method,
+    headers: { Authorization: 'Bearer ' + key, Accept: 'application/json' },
+    muteHttpExceptions: true
+  };
+  if (body) {
+    opts.contentType = 'application/json';
+    opts.payload = JSON.stringify(body);
+  }
+  var res = UrlFetchApp.fetch(HOLDED_BASE + path + (qs ? '?' + qs : ''), opts);
+  var code = res.getResponseCode();
+  var text = res.getContentText();
+  var data = null;
+  try { data = text ? JSON.parse(text) : null; } catch (err) { data = null; }
+  if (code >= 400) {
+    var msg = (data && (data.message || data.error || data.detail)) || ('HTTP ' + code);
+    if (code === 401 || code === 403) msg = 'clave no válida o sin permiso (' + msg + ')';
+    if (code === 429) msg = 'demasiadas peticiones a Holded, espera un momento';
+    throw new AppError('Holded: ' + msg, 'holded');
+  }
+  return data || {};
+}
+
+function formatAddress_(c) {
+  var a = c.billing_address || c.billAddress || c.address || {};
+  if (typeof a === 'string') return a;
+  return [a.address || a.street, a.postal_code || a.postalCode, a.city].filter(Boolean).join(', ');
+}
 
 /* ------------------------------------------------------------------ */
 /* Sesiones y PIN                                                      */
@@ -335,8 +504,16 @@ function spreadsheet_() {
   return SpreadsheetApp.openById(id);
 }
 
+var headersChecked_ = {};
 function sheet_(key) {
-  return spreadsheet_().getSheetByName(SHEETS[key].name);
+  var sh = spreadsheet_().getSheetByName(SHEETS[key].name);
+  if (!headersChecked_[key]) {
+    // Añade las columnas nuevas al final si la hoja se creó con una versión anterior.
+    var cols = SHEETS[key].cols;
+    if (sh.getLastColumn() < cols.length) sh.getRange(1, 1, 1, cols.length).setValues([cols]).setFontWeight('bold');
+    headersChecked_[key] = true;
+  }
+  return sh;
 }
 
 function readAll_(key) {
@@ -402,7 +579,9 @@ function withLock_(fn) {
 function activeJobs_() {
   return readAll_('jobs')
     .filter(function (j) { return j.estado !== 'cerrado'; })
-    .map(function (j) { return { id: j.id, nombre: j.nombre, cliente: j.cliente, direccion: j.direccion }; });
+    .map(function (j) {
+      return { id: j.id, nombre: j.nombre, cliente: j.cliente, direccion: j.direccion, presupuesto: j.presupuesto };
+    });
 }
 
 function cleanEntry_(e) {

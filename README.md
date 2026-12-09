@@ -17,7 +17,7 @@ Los técnicos registran cada visita de mantenimiento desde la tablet (trabajo, h
 ## Estado
 
 - [x] **Hito 1: registro de horas.** Entrar con PIN, nueva visita con GPS, mis horas, modo sin conexión, gestión de trabajadores y trabajos.
-- [ ] **Hito 2: revisión y clientes.** Trabajos y clientes desde los presupuestos de Holded, pantalla de revisión y resumen.
+- [x] **Hito 2: revisión y clientes.** Trabajos desde los presupuestos de Holded, pantalla de revisión (aprobar visitas) y resumen de horas.
 - [ ] **Hito 3: facturación.** Añadir las horas aprobadas a la factura en borrador de Holded, con exportación CSV como alternativa.
 
 ## Puesta en marcha (una sola vez)

@@ -13,6 +13,8 @@ function createBackend({ holded } = {}) {
     const rows = [];
     const sh = {
       name, rows,
+      getName() { return this.name; },
+      setName(n) { delete sheets[this.name]; this.name = n; sheets[n] = this; return this; },
       getLastRow: () => rows.length,
       getLastColumn: () => (rows[0] || []).length,
       setFrozenRows() {},

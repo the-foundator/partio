@@ -27,7 +27,11 @@ export const store = {
   queue: () => load(KEY.queue, []),
   setQueue: (q) => save(KEY.queue, q),
   workers: () => load(KEY.workers, []),
-  config: () => load(KEY.config, { jobs: [], workTypes: ['Mantenimiento', 'Reparación', 'Revisión', 'Instalación', 'Otro'] }),
+  config: () => ({
+    jobs: [], workTypes: ['Mantenimiento', 'Reparación', 'Instalación'], precioHora: 40,
+    desplazamientos: { menos50: { label: 'Menos de 50 km', precio: 20 }, mas50: { label: 'Más de 50 km', precio: 30 } },
+    ...load(KEY.config, {})
+  }),
   entries: () => load(KEY.entries, []),
   setEntries: (e) => save(KEY.entries, e)
 };
@@ -101,8 +105,10 @@ async function doFlush() {
   for (const item of store.queue()) {
     const { _queuedAt, _error, ...entry } = item;
     try {
-      await call('saveEntry', { entry });
+      const saved = await call('saveEntry', { entry });
       unqueueEntry(entry.id);
+      // Guarda la versión del servidor (con número de parte e importes) en la copia local.
+      store.setEntries([saved, ...store.entries().filter((e) => e.id !== saved.id)]);
       result.sent++;
     } catch (err) {
       if (err.code === 'offline' || err.code === 'auth' || err.code === 'config') break;

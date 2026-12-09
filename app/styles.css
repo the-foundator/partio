@@ -209,6 +209,37 @@ canvas.pad { display: block; width: 100%; height: 180px; background: var(--surfa
 .sig img { max-width: 100%; max-height: 160px; }
 .ico { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
+/* ---- Planificación */
+.weeknav { display: flex; align-items: center; gap: var(--s1); margin-bottom: var(--s3); }
+.weeknav > span { min-width: 0; font-weight: 700; font-variant-numeric: tabular-nums; }
+.weeknav button.small:not(.link) { width: 40px; padding: 0; font-size: 20px; }
+.weeknav button.link { min-height: 40px; margin-left: auto; }
+a.r { color: inherit; }
+
+/* Muchas pestañas (jefe en tablet o móvil): se desplazan en horizontal */
+.tabs { overflow-x: auto; scrollbar-width: none; }
+.tabs::-webkit-scrollbar { display: none; }
+.tabs a { min-width: 64px; }
+.tabs a:first-child { margin-left: auto; } .tabs a:last-child { margin-right: auto; }
+
+/* ---- Ordenador: modo Oficina con barra lateral */
+@media (min-width: 1024px) {
+  :root { --side: 216px; }
+  .tabs { top: calc(var(--row) + 1px); bottom: 0; right: auto; width: var(--side); flex-direction: column; justify-content: flex-start; gap: 2px; padding: var(--s1); border-top: 0; border-right: 1px solid var(--line); overflow-y: auto; }
+  .tabs a { flex: none; max-width: none; height: 40px; flex-direction: row; justify-content: flex-start; gap: 12px; padding: 0 12px; border-radius: var(--r-ctl); font-size: 15px; }
+  .tabs a:first-child, .tabs a:last-child { margin: 0; }
+  .tabs a svg { width: 20px; height: 20px; }
+  .tabs a:hover { background: var(--bg); }
+  .tabs a.active { background: var(--accent-bg); }
+  .tabs a[data-tab="ajustes"] { margin-top: auto; }
+  body.admin .tabs a[data-tab="planificar"] { margin-top: 28px; position: relative; }
+  body.admin .tabs a[data-tab="planificar"]::before { content: 'Oficina'; position: absolute; top: -20px; left: 12px; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); }
+  body:has(.tabs:not([hidden])) .view { margin-left: max(var(--side), calc((100vw - 880px + var(--side)) / 2)); max-width: 880px; }
+  body:has(.actionbar) .view { padding-bottom: 0; }
+  .actionbar { bottom: 0; margin: var(--s3) 0 0; border: 1px solid var(--line); border-bottom: 0; border-radius: var(--r-grp) var(--r-grp) 0 0; }
+  .toast { bottom: var(--s3); left: calc(50% + var(--side) / 2); }
+}
+
 /* ---- Móvil */
 @media (max-width: 640px) {
   .view { padding: var(--s2) 12px; }

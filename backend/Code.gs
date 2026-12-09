@@ -22,9 +22,17 @@ var SHEETS = {
       'horas', 'tipo', 'direccion', 'lat', 'lng', 'descripcion', 'materiales', 'notas', 'estado',
       'facturaHolded', 'creado', 'modificado',
       'numero', 'desplazamiento', 'precioHora', 'importeHoras', 'importeDesplazamiento', 'importeMateriales',
-      'total', 'firma', 'firmante', 'firmadoEn']
+      'total', 'firma', 'firmante', 'firmadoEn',
+      'clienteId', 'clase', 'telefono', 'asignadoPor']
+  },
+  clients: {
+    name: 'Clientes',
+    cols: ['id', 'nombre', 'nif', 'direccion', 'telefono', 'email', 'notas', 'activo', 'creado', 'modificado']
   }
 };
+
+/** Clase de parte: un parte normal o una orden SAT (las órdenes de presupuesto llegan en la fase 2). */
+var CLASES = ['parte', 'sat'];
 
 /** Precio fijo por hora (sin IVA). */
 var PRECIO_HORA = 40;
@@ -223,7 +231,11 @@ var ACTIONS = {
         total: round2_(importeHoras + importeDesp + importeMat),
         firma: firma,
         firmante: estado === 'hecho' ? String(e.firmante || '').slice(0, 100) : '',
-        firmadoEn: estado === 'hecho' ? (existing && existing.obj.firma === firma && existing.obj.firmadoEn ? existing.obj.firmadoEn : now) : ''
+        firmadoEn: estado === 'hecho' ? (existing && existing.obj.firma === firma && existing.obj.firmadoEn ? existing.obj.firmadoEn : now) : '',
+        clienteId: existing ? existing.obj.clienteId : '',
+        clase: existing && existing.obj.clase ? existing.obj.clase : 'parte',
+        telefono: existing ? existing.obj.telefono : '',
+        asignadoPor: existing ? existing.obj.asignadoPor : ''
       };
       if (existing) writeRow_('entries', existing.row, row);
       else appendRow_('entries', row);
@@ -246,6 +258,7 @@ var ACTIONS = {
       var estado = cleanEntry_(e).estado;
       if (e.trabajadorId !== user.id && user.rol !== 'admin') throw new AppError('No es tu parte');
       if (estado === 'hecho' || estado === 'facturado') throw new AppError('No se puede borrar un parte firmado');
+      if (e.asignadoPor && user.rol !== 'admin') throw new AppError('Este trabajo te lo ha asignado la oficina y no se puede borrar');
       sheet_('entries').deleteRow(found.row);
       return { deleted: true };
     });
@@ -329,6 +342,89 @@ var ACTIONS = {
       if (found) writeRow_('jobs', found.row, row);
       else appendRow_('jobs', row);
       return row;
+    });
+  } },
+
+  /* --- Clientes ---------------------------------------------------- */
+
+  listClients: { admin: true, fn: function () {
+    return readAll_('clients').map(cleanClient_)
+      .sort(function (a, b) { return a.nombre.localeCompare(b.nombre, 'es'); });
+  } },
+
+  saveClient: { admin: true, fn: function (req) {
+    var c = req.client || {};
+    var nombre = String(c.nombre || '').trim();
+    if (!nombre) throw new AppError('Falta el nombre del cliente');
+    return withLock_(function () {
+      var found = c.id ? findRow_('clients', c.id) : null;
+      if (c.id && !found) throw new AppError('Cliente no encontrado');
+      var now = new Date().toISOString();
+      var row = {
+        id: found ? found.obj.id : Utilities.getUuid(),
+        nombre: nombre.slice(0, 120),
+        nif: String(c.nif || '').trim().toUpperCase().slice(0, 20),
+        direccion: String(c.direccion || '').trim().slice(0, 200),
+        telefono: String(c.telefono || '').trim().slice(0, 40),
+        email: String(c.email || '').trim().slice(0, 120),
+        notas: String(c.notas || '').slice(0, 1000),
+        activo: c.activo === false ? 'FALSE' : 'TRUE',
+        creado: found ? found.obj.creado : now,
+        modificado: now
+      };
+      if (found) writeRow_('clients', found.row, row);
+      else appendRow_('clients', row);
+      return cleanClient_(row);
+    });
+  } },
+
+  /* --- Planificación ------------------------------------------------- */
+
+  /**
+   * El jefe crea (o cambia) un trabajo previsto: un parte o una orden SAT
+   * "por hacer", asignado a un trabajador y un día. El trabajador lo ve en
+   * «Mis trabajos» y lo rellena en la tablet.
+   */
+  assignEntry: { admin: true, fn: function (req, user) {
+    var a = req.entry || {};
+    if (!a.trabajadorId) throw new AppError('Elige el trabajador');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(a.fecha || ''))) throw new AppError('Falta la fecha');
+    var clase = CLASES.indexOf(a.clase) >= 0 ? a.clase : 'parte';
+    var w = findById_('workers', a.trabajadorId);
+    if (!w || !isTrue_(w.activo)) throw new AppError('Trabajador no encontrado');
+    var client = a.clienteId ? findById_('clients', a.clienteId) : null;
+    if (a.clienteId && !client) throw new AppError('Cliente no encontrado');
+    var nombreCliente = client ? client.nombre : String(a.cliente || '').trim();
+    if (!nombreCliente) throw new AppError('Elige el cliente');
+    return withLock_(function () {
+      var found = a.id ? findRow_('entries', a.id) : null;
+      var old = found ? cleanEntry_(found.obj) : null;
+      if (old && old.estado !== 'por_hacer') {
+        throw new AppError('Este trabajo ya está empezado por el trabajador y no se puede cambiar desde aquí');
+      }
+      var now = new Date().toISOString();
+      var row = found ? found.obj : {
+        id: a.id || Utilities.getUuid(), horas: 0, materiales: '[]', estado: 'por_hacer', creado: now,
+        numero: nextNumero_(), precioHora: PRECIO_HORA, importeHoras: 0, importeDesplazamiento: 0,
+        importeMateriales: 0, total: 0
+      };
+      row.trabajadorId = w.id;
+      row.trabajador = w.nombre;
+      row.trabajoId = '';
+      row.trabajo = '';
+      row.clienteId = client ? client.id : '';
+      row.cliente = nombreCliente;
+      row.direccion = String(a.direccion != null && a.direccion !== '' ? a.direccion : (client ? client.direccion : '')).slice(0, 200);
+      row.telefono = String(a.telefono != null && a.telefono !== '' ? a.telefono : (client ? client.telefono : '')).slice(0, 40);
+      row.fecha = String(a.fecha);
+      row.tipo = WORK_TYPES.indexOf(a.tipo) >= 0 ? a.tipo : (clase === 'sat' ? 'Reparación' : WORK_TYPES[0]);
+      row.descripcion = String(a.descripcion || '').slice(0, 2000);
+      row.clase = clase;
+      row.asignadoPor = user.nombre;
+      row.modificado = now;
+      if (found) writeRow_('entries', found.row, row);
+      else appendRow_('entries', row);
+      return cleanEntry_(row);
     });
   } },
 
@@ -809,6 +905,12 @@ function sheet_(key) {
     sh = ss.getSheetByName(SHEETS[key].oldName);
     if (sh) sh.setName(SHEETS[key].name);
   }
+  if (!sh) {
+    // Pestaña nueva en una hoja creada con una versión anterior.
+    sh = ss.insertSheet(SHEETS[key].name);
+    sh.getRange(1, 1, 1, SHEETS[key].cols.length).setValues([SHEETS[key].cols]).setFontWeight('bold');
+    sh.setFrozenRows(1);
+  }
   if (!headersChecked_[key]) {
     // Añade las columnas nuevas al final si la hoja se creó con una versión anterior.
     var cols = SHEETS[key].cols;
@@ -904,9 +1006,18 @@ function cleanEntry_(e, withFirma) {
     out.importeMateriales = round2_(out.materialesLista.reduce(function (s, m) { return s + m.precio; }, 0));
     out.total = round2_(out.importeHoras + out.importeDesplazamiento + out.importeMateriales);
   }
+  out.clase = out.clase || 'parte';
   out.firmado = !!e.firma;
   if (!withFirma) delete out.firma;
   return out;
+}
+
+function cleanClient_(c) {
+  return {
+    id: c.id, nombre: String(c.nombre || ''), nif: String(c.nif || ''), direccion: String(c.direccion || ''),
+    telefono: String(c.telefono || ''), email: String(c.email || ''), notas: String(c.notas || ''),
+    activo: c.activo === '' || isTrue_(c.activo)
+  };
 }
 
 function dateStr_(v) {

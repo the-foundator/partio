@@ -355,3 +355,213 @@ export async function renderAdminSettings($el) {
     };
   });
 }
+
+// ---------------------------------------------------------------- facturación
+
+const IVA = [['s_iva_21', '21 %', 21], ['s_iva_10', '10 %', 10], ['s_iva_4', '4 %', 4], ['s_iva_0', '0 %', 0]];
+const billing = { key: '', precio: '', iva: 's_iva_21', agrupar: false, precios: {}, unchecked: new Set() };
+const eur = (n) => Number(n).toLocaleString('es-ES', { style: 'currency', currency: 'EUR' });
+const dEs = (iso) => String(iso).split('-').reverse().join('/');
+
+// Misma redacción que las líneas que el servidor envía a Holded (backend/Code.gs, invoiceItems_).
+function billingLines(entries) {
+  const priceOf = (e) => Number(billing.precios[e.id] !== undefined && billing.precios[e.id] !== '' ? billing.precios[e.id] : billing.precio);
+  if (billing.agrupar && entries.length) {
+    const desde = dEs(entries[0].fecha);
+    const hasta = dEs(entries[entries.length - 1].fecha);
+    const units = Math.round(entries.reduce((s, e) => s + Number(e.horas), 0) * 100) / 100;
+    return [{
+      name: `Horas de mantenimiento (${entries.length} visitas, ${desde === hasta ? desde : desde + ' a ' + hasta})`,
+      description: entries.map((e) => `${dEs(e.fecha)} · ${e.trabajador} · ${e.horas} h${e.descripcion ? ' · ' + e.descripcion : ''}`).join('\n'),
+      units, price: Number(billing.precio)
+    }];
+  }
+  return entries.map((e) => ({
+    name: `${e.tipo || 'Mantenimiento'} ${dEs(e.fecha)} · ${e.trabajador}${e.inicio && e.fin ? ` (${e.inicio}-${e.fin})` : ''}`,
+    description: [e.descripcion, e.materiales ? 'Materiales: ' + e.materiales : '', e.direccion].filter(Boolean).join('\n'),
+    units: Number(e.horas),
+    price: priceOf(e)
+  }));
+}
+
+function downloadCsv(filename, lines, ivaPct) {
+  const num = (n) => String(Math.round(n * 100) / 100).replace('.', ',');
+  const q = (s) => '"' + String(s).replace(/"/g, '""') + '"';
+  const rows = [['Concepto', 'Descripción', 'Unidades', 'Precio', 'IVA %', 'Subtotal']]
+    .concat(lines.map((l) => [q(l.name), q(l.description), num(l.units), num(l.price), ivaPct, num(l.units * l.price)]));
+  const blob = new Blob(['﻿' + rows.map((r) => r.join(';')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+export async function viewBilling() {
+  const $v = $view();
+  $v.innerHTML = '<section class="card"><h1>Facturación</h1><p class="muted">Cargando…</p></section>';
+  let approved;
+  try {
+    [approved] = await Promise.all([call('listEntries', { filter: { estado: 'aprobada' } }), fetchConfig().catch(() => {})]);
+  } catch (err) {
+    $v.innerHTML = `<section class="card"><h1>Facturación</h1><p class="error">${esc(err.message)}</p></section>`;
+    return;
+  }
+  if (!isCurrent('facturacion')) return;
+  approved.forEach((e) => entryCache.set(e.id, e));
+  const jobs = store.config().jobs;
+  // Grupos: un trabajo, o un cliente escrito a mano (visitas sin trabajo).
+  const groups = new Map();
+  for (const e of approved.slice().sort((a, b) => (a.fecha + a.inicio).localeCompare(b.fecha + b.inicio))) {
+    const key = e.trabajoId ? 'j:' + e.trabajoId : 'c:' + (e.cliente || '');
+    if (!groups.has(key)) {
+      const job = jobs.find((j) => j.id === e.trabajoId);
+      groups.set(key, { key, trabajoId: e.trabajoId, label: jobLabel(job ? { trabajo: job.nombre, cliente: job.cliente } : e), presupuesto: job?.presupuesto, entries: [] });
+    }
+    groups.get(key).entries.push(e);
+  }
+  if (!groups.has(billing.key)) billing.key = groups.size ? groups.keys().next().value : '';
+  const g = groups.get(billing.key);
+
+  $v.innerHTML = `
+    <section class="card">
+      <h1>Facturación</h1>
+      ${groups.size ? `
+      <label>Trabajo con horas aprobadas sin facturar
+        <select id="group">
+          ${[...groups.values()].map((x) => `<option value="${esc(x.key)}" ${x.key === billing.key ? 'selected' : ''}>${esc(x.label)}${x.presupuesto ? ' · ' + esc(x.presupuesto) : ''} — ${x.entries.length} visitas, ${fmtHours(x.entries.reduce((s, e) => s + Number(e.horas), 0))}</option>`).join('')}
+        </select>
+      </label>` : '<p class="muted">No hay horas aprobadas pendientes de facturar. Apruébalas primero en <a href="#/revision">Revisión</a>.</p>'}
+    </section>
+    <div id="bill"></div>`;
+  if (!g) return;
+  $v.querySelector('#group').onchange = (ev) => { billing.key = ev.target.value; billing.precios = {}; billing.unchecked.clear(); billing.precio = ''; viewBilling(); };
+
+  let info = { holded: false, lastPrice: null, invoice: null };
+  if (g.trabajoId) {
+    try { info = await call('billingInfo', { trabajoId: g.trabajoId }); } catch (err) { toast(err.message, 'error'); }
+  }
+  if (!isCurrent('facturacion')) return;
+  if (billing.precio === '' && info.lastPrice != null) billing.precio = info.lastPrice;
+  renderBill($v.querySelector('#bill'), g, info);
+}
+
+function renderBill($el, g, info) {
+  const selected = () => g.entries.filter((e) => !billing.unchecked.has(e.id));
+  const ivaPct = (IVA.find((x) => x[0] === billing.iva) || IVA[0])[2];
+  const inv = info.invoice;
+  let target;
+  if (!info.holded) target = '<p class="muted">Este trabajo no está ligado a un presupuesto de Holded (o falta la clave). Exporta las líneas y cópialas en la factura.</p>';
+  else if (!inv) target = `<p>Se creará en Holded la <strong>factura en borrador desde el presupuesto ${esc(g.presupuesto || '')}</strong> y se le añadirán estas horas.</p>`;
+  else if (inv.draft) target = `<p>Las horas se añadirán a la <strong>factura en borrador ${esc(inv.numero || '')}</strong> que ya salió del presupuesto (total actual ${eur(inv.total || 0)}).</p>`;
+  else target = `<p class="error">La factura ${esc(inv.numero)} de este presupuesto ya está aprobada y no se puede cambiar. Puedes crear una factura nueva solo con las horas.</p>`;
+  if (info.invoiceError) target += `<p class="error">${esc(info.invoiceError)}</p>`;
+
+  const draw = () => {
+    const sel = selected();
+    const lines = billingLines(sel);
+    const base = lines.reduce((s, l) => s + (Number(l.units) * Number(l.price) || 0), 0);
+    $el.querySelector('#lines').innerHTML = lines.length ? lines.map((l) => `
+      <tr><td><strong>${esc(l.name)}</strong><div class="muted pre">${esc(l.description)}</div></td>
+      <td>${String(l.units).replace('.', ',')}</td><td>${Number.isFinite(l.price) ? eur(l.price) : '—'}</td><td>${Number.isFinite(l.price) ? eur(l.units * l.price) : '—'}</td></tr>`).join('')
+      : '<tr><td colspan="4" class="muted">Ninguna visita seleccionada</td></tr>';
+    $el.querySelector('#totals').innerHTML = `Base ${eur(base)} · IVA ${ivaPct} % ${eur(base * ivaPct / 100)} · <strong>Total ${eur(base * (1 + ivaPct / 100))}</strong>`;
+  };
+
+  $el.innerHTML = `
+    <section class="card">
+      <h2>Visitas</h2>
+      <table class="table data">
+        <thead><tr><th></th><th>Fecha</th><th>Técnico</th><th>Horas</th><th>Trabajo realizado</th><th>Precio/h (si es distinto)</th></tr></thead>
+        <tbody>
+          ${g.entries.map((e) => `
+            <tr>
+              <td><input type="checkbox" data-sel="${esc(e.id)}" ${billing.unchecked.has(e.id) ? '' : 'checked'}></td>
+              <td>${esc(fmtDate(e.fecha))}</td><td>${esc(e.trabajador)}</td><td>${fmtHours(e.horas)}</td>
+              <td class="clip">${esc(e.descripcion)}</td>
+              <td><input class="price" type="number" min="0" step="0.5" inputmode="decimal" data-price="${esc(e.id)}" value="${esc(billing.precios[e.id] ?? '')}"></td>
+            </tr>`).join('')}
+        </tbody>
+      </table>
+      <div class="grid three">
+        <label>Precio por hora (€, sin IVA)<input id="precio" type="number" min="0" step="0.5" inputmode="decimal" value="${esc(billing.precio)}"></label>
+        <label>IVA<select id="iva">${IVA.map(([k, l]) => `<option value="${k}" ${k === billing.iva ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+        <label>Líneas en la factura<select id="agrupar"><option value="">Una línea por visita</option><option value="1" ${billing.agrupar ? 'selected' : ''}>Una sola línea con todas las horas</option></select></label>
+      </div>
+    </section>
+    <section class="card">
+      <h2>Así quedará en la factura</h2>
+      ${target}
+      <table class="table data"><thead><tr><th>Concepto</th><th>Uds.</th><th>Precio</th><th>Subtotal</th></tr></thead><tbody id="lines"></tbody></table>
+      <p id="totals" class="total-line"></p>
+      <div class="actions wrap">
+        <button id="export">Exportar CSV</button>
+        <button id="mark">Marcar como facturadas…</button>
+        ${info.holded && (!inv || inv.draft) ? '<button id="send" class="primary">Añadir a la factura en Holded</button>' : ''}
+        ${info.holded && inv && !inv.draft ? '<button id="send-new" class="primary">Nueva factura en Holded</button>' : ''}
+      </div>
+    </section>`;
+  draw();
+
+  $el.querySelectorAll('[data-sel]').forEach((c) => {
+    c.onchange = () => { if (c.checked) billing.unchecked.delete(c.dataset.sel); else billing.unchecked.add(c.dataset.sel); draw(); };
+  });
+  $el.querySelectorAll('[data-price]').forEach((i) => { i.oninput = () => { billing.precios[i.dataset.price] = i.value; draw(); }; });
+  $el.querySelector('#precio').oninput = (ev) => { billing.precio = ev.target.value; draw(); };
+  $el.querySelector('#iva').onchange = (ev) => { billing.iva = ev.target.value; draw(); };
+  $el.querySelector('#agrupar').onchange = (ev) => { billing.agrupar = !!ev.target.value; draw(); };
+
+  const check = () => {
+    const sel = selected();
+    if (!sel.length) { toast('Selecciona alguna visita', 'error'); return null; }
+    if (billingLines(sel).some((l) => !(l.price >= 0) || !Number.isFinite(l.price))) { toast('Pon el precio por hora', 'error'); return null; }
+    return sel;
+  };
+  const params = (sel) => ({
+    trabajoId: g.trabajoId, entryIds: sel.map((e) => e.id), precio: billing.precio === '' ? null : Number(billing.precio),
+    precios: Object.fromEntries(Object.entries(billing.precios).filter(([, v]) => v !== '')), iva: billing.iva, agrupar: billing.agrupar
+  });
+  const done = () => { billing.precios = {}; billing.unchecked.clear(); viewBilling(); };
+
+  $el.querySelector('#export').onclick = () => {
+    const sel = check();
+    if (!sel) return;
+    downloadCsv(`partio-${g.label.replace(/[^\w-]+/g, '_').slice(0, 40)}-${today()}.csv`, billingLines(sel), ivaPct);
+  };
+  $el.querySelector('#mark').onclick = async () => {
+    const sel = check();
+    if (!sel) return;
+    const factura = prompt('Número de la factura de Holded donde has puesto estas horas:');
+    if (!factura) return;
+    try {
+      const r = await call('markBilled', { ...params(sel), factura });
+      toast(`${r.changed} visitas marcadas como facturadas`, 'ok');
+      done();
+    } catch (err) { toast(err.message, 'error'); }
+  };
+  const send = async (btn, target) => {
+    const sel = check();
+    if (!sel) return;
+    const total = billingLines(sel).reduce((s, l) => s + l.units * l.price, 0);
+    if (!confirm(`¿Enviar ${sel.length} visitas (${eur(total)} + IVA) a Holded?`)) return;
+    btn.disabled = true;
+    btn.textContent = 'Enviando a Holded…';
+    try {
+      const r = await call('billToHolded', { ...params(sel), target });
+      toast(`Añadidas ${r.lines} líneas a la factura ${r.numero || 'en borrador'} de Holded`, 'ok');
+      if (r.warning) alert(r.warning);
+      done();
+    } catch (err) {
+      btn.disabled = false;
+      btn.textContent = 'Reintentar';
+      toast(err.message, 'error');
+      if (err.code === 'invoice_approved') viewBilling();
+    }
+  };
+  const $send = $el.querySelector('#send');
+  if ($send) $send.onclick = () => send($send, 'auto');
+  const $new = $el.querySelector('#send-new');
+  if ($new) $new.onclick = () => send($new, 'new');
+}

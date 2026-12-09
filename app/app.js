@@ -2,7 +2,7 @@ import {
   call, store, login, logout, fetchWorkers, fetchConfig, queueEntry, flushQueue,
   fetchMyEntries, deleteEntry
 } from './api.js';
-import { viewReview, viewSummary, viewJobs, renderAdminSettings } from './admin.js';
+import { viewReview, viewSummary, viewJobs, viewBilling, renderAdminSettings } from './admin.js';
 import {
   esc, today, nowTime, uuid, fmtHours, fmtDate, hoursBetween, toast, weekStart, entryCache
 } from './ui.js';
@@ -31,9 +31,9 @@ async function sync({ quiet = true } = {}) {
 
 const routes = {
   login: viewLogin, nueva: viewEntryForm, editar: viewEntryForm, horas: viewMyEntries, ajustes: viewSettings,
-  revision: viewReview, resumen: viewSummary, trabajos: viewJobs
+  revision: viewReview, resumen: viewSummary, trabajos: viewJobs, facturacion: viewBilling
 };
-const ADMIN_ROUTES = ['revision', 'resumen', 'trabajos'];
+const ADMIN_ROUTES = ['revision', 'resumen', 'trabajos', 'facturacion'];
 
 function route() {
   const session = store.session();

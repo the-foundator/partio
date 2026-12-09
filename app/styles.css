@@ -75,3 +75,9 @@ label.check { flex-direction: row; align-items: center; gap: 10px; margin: 0; fo
 .tabs { overflow-x: auto; }
 .tabs a { white-space: nowrap; }
 .card > h2:first-child { margin-top: 0; }
+.grid.three { grid-template-columns: repeat(3, 1fr); margin-top: 16px; }
+@media (max-width: 640px) { .grid.three { grid-template-columns: 1fr; } }
+input.price { width: 110px; min-height: 40px; padding: 6px 8px; }
+.pre { white-space: pre-line; font-size: 14px; }
+.total-line { text-align: right; font-size: 18px; }
+.actions.wrap { flex-wrap: wrap; justify-content: flex-end; }

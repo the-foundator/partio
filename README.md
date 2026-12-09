@@ -18,7 +18,21 @@ Los técnicos registran cada visita de mantenimiento desde la tablet (trabajo, h
 
 - [x] **Hito 1: registro de horas.** Entrar con PIN, nueva visita con GPS, mis horas, modo sin conexión, gestión de trabajadores y trabajos.
 - [x] **Hito 2: revisión y clientes.** Trabajos desde los presupuestos de Holded, pantalla de revisión (aprobar visitas) y resumen de horas.
-- [ ] **Hito 3: facturación.** Añadir las horas aprobadas a la factura en borrador de Holded, con exportación CSV como alternativa.
+- [x] **Hito 3: facturación.** Añadir las horas aprobadas a la factura en borrador que sale del presupuesto en Holded, con exportación CSV como alternativa.
+- [ ] **Prueba real** con la cuenta de Holded de la empresa antes del 1 de enero.
+
+## Cómo se factura
+
+1. El trabajo se abre desde un presupuesto de Holded (*Trabajos*).
+2. Los técnicos registran sus visitas en ese trabajo.
+3. El administrador aprueba las visitas (*Revisión*).
+4. En *Facturación* elige el trabajo, pone el precio por hora (la app recuerda el último de cada cliente) y pulsa **Añadir a la factura en Holded**:
+   - la primera vez, la app convierte el presupuesto en una **factura en borrador** y le añade las horas;
+   - las siguientes, añade las horas a esa misma factura mientras siga en borrador;
+   - si la factura ya está aprobada, no la toca y ofrece crear una factura nueva solo con las horas.
+5. El administrador revisa la factura en Holded y la aprueba. Las visitas quedan marcadas como *facturadas* y no se pueden cobrar dos veces.
+
+Sin clave de Holded, **Exportar CSV** descarga las mismas líneas y **Marcar como facturadas** apunta el número de factura.
 
 ## Puesta en marcha (una sola vez)
 

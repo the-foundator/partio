@@ -1,0 +1,423 @@
+/**
+ * Partio: backend en Google Apps Script.
+ *
+ * Guarda los datos en una hoja de Google Sheets del Drive de la empresa y
+ * (a partir del hito 3) habla con Holded. La web de GitHub Pages le envía
+ * peticiones POST con un cuerpo JSON: { action, token?, ...datos }.
+ *
+ * Instalación: ver backend/README.md.
+ */
+
+var SHEETS = {
+  workers: { name: 'Trabajadores', cols: ['id', 'nombre', 'rol', 'pinHash', 'salt', 'activo', 'creado'] },
+  jobs: {
+    name: 'Trabajos',
+    cols: ['id', 'nombre', 'cliente', 'direccion', 'holdedContactId', 'holdedEstimateId', 'estado', 'creado']
+  },
+  entries: {
+    name: 'Visitas',
+    cols: ['id', 'trabajadorId', 'trabajador', 'trabajoId', 'trabajo', 'cliente', 'fecha', 'inicio', 'fin',
+      'horas', 'tipo', 'direccion', 'lat', 'lng', 'descripcion', 'materiales', 'notas', 'estado',
+      'facturaHolded', 'creado', 'modificado']
+  }
+};
+
+var TOKEN_DAYS = 120;
+var MAX_PIN_FAILS = 5;
+var LOCK_MINUTES = 15;
+var WORK_TYPES = ['Mantenimiento', 'Reparación', 'Revisión', 'Instalación', 'Otro'];
+
+/* ------------------------------------------------------------------ */
+/* Instalación                                                         */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Ejecutar UNA vez desde el editor de Apps Script.
+ * Crea la hoja "Partio datos" con sus pestañas, el secreto para firmar
+ * sesiones y el primer usuario administrador.
+ */
+function setup() {
+  var props = PropertiesService.getScriptProperties();
+  var ss;
+  var id = props.getProperty('SPREADSHEET_ID');
+  if (id) {
+    ss = SpreadsheetApp.openById(id);
+  } else {
+    ss = SpreadsheetApp.create('Partio datos');
+    props.setProperty('SPREADSHEET_ID', ss.getId());
+  }
+  Object.keys(SHEETS).forEach(function (k) {
+    var def = SHEETS[k];
+    var sh = ss.getSheetByName(def.name) || ss.insertSheet(def.name);
+    sh.getRange(1, 1, 1, def.cols.length).setValues([def.cols]).setFontWeight('bold');
+    sh.setFrozenRows(1);
+  });
+  var blank = ss.getSheetByName('Hoja 1') || ss.getSheetByName('Sheet1');
+  if (blank && ss.getSheets().length > 1) ss.deleteSheet(blank);
+
+  if (!props.getProperty('TOKEN_SECRET')) {
+    props.setProperty('TOKEN_SECRET', Utilities.getUuid() + Utilities.getUuid());
+  }
+  if (readAll_('workers').length === 0) {
+    addWorker_('Administrador', 'admin', '1234');
+    Logger.log('Creado el usuario "Administrador" con PIN 1234. Cámbialo al entrar.');
+  }
+  Logger.log('Hoja de datos: ' + ss.getUrl());
+}
+
+/* ------------------------------------------------------------------ */
+/* Entrada HTTP                                                        */
+/* ------------------------------------------------------------------ */
+
+function doGet() {
+  return json_({ ok: true, app: 'partio' });
+}
+
+function doPost(e) {
+  var req;
+  try {
+    req = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+  } catch (err) {
+    return json_({ ok: false, error: 'Petición no válida' });
+  }
+  try {
+    var handler = ACTIONS[req.action];
+    if (!handler) throw new AppError('Acción desconocida');
+    var user = null;
+    if (!handler.public) {
+      user = verifyToken_(req.token);
+      if (handler.admin && user.rol !== 'admin') throw new AppError('Solo para administradores');
+    }
+    return json_({ ok: true, data: handler.fn(req, user) });
+  } catch (err) {
+    if (err instanceof AppError) return json_({ ok: false, error: err.message, code: err.code });
+    console.error(err && err.stack || err);
+    return json_({ ok: false, error: 'Error del servidor' });
+  }
+}
+
+function AppError(message, code) {
+  this.message = message;
+  this.code = code || 'error';
+}
+
+function json_(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+}
+
+/* ------------------------------------------------------------------ */
+/* Acciones                                                            */
+/* ------------------------------------------------------------------ */
+
+var ACTIONS = {
+  workers: { public: true, fn: function () {
+    return readAll_('workers')
+      .filter(function (w) { return isTrue_(w.activo); })
+      .map(function (w) { return { id: w.id, nombre: w.nombre }; });
+  } },
+
+  login: { public: true, fn: function (req) {
+    var w = findById_('workers', req.workerId);
+    if (!w || !isTrue_(w.activo)) throw new AppError('Usuario no encontrado');
+    var cache = CacheService.getScriptCache();
+    var key = 'fails_' + w.id;
+    var fails = Number(cache.get(key) || 0);
+    if (fails >= MAX_PIN_FAILS) {
+      throw new AppError('Demasiados intentos. Espera ' + LOCK_MINUTES + ' minutos.', 'locked');
+    }
+    if (hashPin_(String(req.pin || ''), w.salt) !== w.pinHash) {
+      cache.put(key, String(fails + 1), LOCK_MINUTES * 60);
+      throw new AppError('PIN incorrecto', 'bad_pin');
+    }
+    cache.remove(key);
+    return { token: makeToken_(w), user: { id: w.id, nombre: w.nombre, rol: w.rol } };
+  } },
+
+  me: { fn: function (req, user) { return user; } },
+
+  config: { fn: function () {
+    return { jobs: activeJobs_(), workTypes: WORK_TYPES };
+  } },
+
+  saveEntry: { fn: function (req, user) {
+    var e = req.entry || {};
+    if (!e.id) throw new AppError('Falta el identificador de la visita');
+    if (!e.fecha) throw new AppError('Falta la fecha');
+    var horas = Number(e.horas);
+    if (!(horas > 0 && horas <= 24)) throw new AppError('Horas no válidas');
+
+    return withLock_(function () {
+      var existing = findRow_('entries', e.id);
+      if (existing) {
+        var old = existing.obj;
+        if (old.trabajadorId !== user.id && user.rol !== 'admin') throw new AppError('No es tu visita');
+        if (old.estado !== 'pendiente' && user.rol !== 'admin') {
+          throw new AppError('Esta visita ya está aprobada y no se puede cambiar');
+        }
+      }
+      var job = e.trabajoId ? findById_('jobs', e.trabajoId) : null;
+      var now = new Date().toISOString();
+      var row = {
+        id: e.id,
+        trabajadorId: existing ? existing.obj.trabajadorId : user.id,
+        trabajador: existing ? existing.obj.trabajador : user.nombre,
+        trabajoId: job ? job.id : '',
+        trabajo: job ? job.nombre : '',
+        cliente: job ? job.cliente : String(e.cliente || ''),
+        fecha: String(e.fecha),
+        inicio: String(e.inicio || ''),
+        fin: String(e.fin || ''),
+        horas: Math.round(horas * 100) / 100,
+        tipo: String(e.tipo || ''),
+        direccion: String(e.direccion || ''),
+        lat: e.lat == null ? '' : e.lat,
+        lng: e.lng == null ? '' : e.lng,
+        descripcion: String(e.descripcion || ''),
+        materiales: String(e.materiales || ''),
+        notas: String(e.notas || ''),
+        estado: existing ? existing.obj.estado : 'pendiente',
+        facturaHolded: existing ? existing.obj.facturaHolded : '',
+        creado: existing ? existing.obj.creado : now,
+        modificado: now
+      };
+      if (existing) writeRow_('entries', existing.row, row);
+      else appendRow_('entries', row);
+      return cleanEntry_(row);
+    });
+  } },
+
+  deleteEntry: { fn: function (req, user) {
+    return withLock_(function () {
+      var found = findRow_('entries', req.id);
+      if (!found) return { deleted: false };
+      var e = found.obj;
+      if (e.trabajadorId !== user.id && user.rol !== 'admin') throw new AppError('No es tu visita');
+      if (e.estado !== 'pendiente') throw new AppError('Solo se pueden borrar visitas pendientes');
+      sheet_('entries').deleteRow(found.row);
+      return { deleted: true };
+    });
+  } },
+
+  myEntries: { fn: function (req, user) {
+    var since = req.since || '';
+    return readAll_('entries')
+      .filter(function (e) { return e.trabajadorId === user.id && (!since || dateStr_(e.fecha) >= since); })
+      .map(cleanEntry_)
+      .sort(function (a, b) { return (b.fecha + b.inicio).localeCompare(a.fecha + a.inicio); });
+  } },
+
+  changePin: { fn: function (req, user) {
+    var pin = String(req.newPin || '');
+    if (!/^\d{4,6}$/.test(pin)) throw new AppError('El PIN debe tener de 4 a 6 cifras');
+    return withLock_(function () {
+      var found = findRow_('workers', user.id);
+      var w = found.obj;
+      if (hashPin_(String(req.oldPin || ''), w.salt) !== w.pinHash) throw new AppError('PIN actual incorrecto');
+      w.salt = Utilities.getUuid();
+      w.pinHash = hashPin_(pin, w.salt);
+      writeRow_('workers', found.row, w);
+      return { changed: true };
+    });
+  } },
+
+  /* --- Administración ---------------------------------------------- */
+
+  listWorkers: { admin: true, fn: function () {
+    return readAll_('workers').map(function (w) {
+      return { id: w.id, nombre: w.nombre, rol: w.rol, activo: isTrue_(w.activo) };
+    });
+  } },
+
+  saveWorker: { admin: true, fn: function (req) {
+    var w = req.worker || {};
+    var nombre = String(w.nombre || '').trim();
+    if (!nombre) throw new AppError('Falta el nombre');
+    var rol = w.rol === 'admin' ? 'admin' : 'trabajador';
+    if (w.pin && !/^\d{4,6}$/.test(String(w.pin))) throw new AppError('El PIN debe tener de 4 a 6 cifras');
+    return withLock_(function () {
+      if (!w.id) {
+        if (!w.pin) throw new AppError('Falta el PIN');
+        return addWorker_(nombre, rol, String(w.pin));
+      }
+      var found = findRow_('workers', w.id);
+      if (!found) throw new AppError('Usuario no encontrado');
+      var o = found.obj;
+      o.nombre = nombre;
+      o.rol = rol;
+      o.activo = w.activo === false ? 'FALSE' : 'TRUE';
+      if (w.pin) {
+        o.salt = Utilities.getUuid();
+        o.pinHash = hashPin_(String(w.pin), o.salt);
+      }
+      writeRow_('workers', found.row, o);
+      return { id: o.id, nombre: o.nombre, rol: o.rol, activo: isTrue_(o.activo) };
+    });
+  } },
+
+  saveJob: { admin: true, fn: function (req) {
+    var j = req.job || {};
+    var nombre = String(j.nombre || '').trim();
+    if (!nombre) throw new AppError('Falta el nombre del trabajo');
+    return withLock_(function () {
+      var found = j.id ? findRow_('jobs', j.id) : null;
+      var row = {
+        id: found ? found.obj.id : Utilities.getUuid(),
+        nombre: nombre,
+        cliente: String(j.cliente || ''),
+        direccion: String(j.direccion || ''),
+        holdedContactId: String(j.holdedContactId || (found ? found.obj.holdedContactId : '')),
+        holdedEstimateId: String(j.holdedEstimateId || (found ? found.obj.holdedEstimateId : '')),
+        estado: j.estado === 'cerrado' ? 'cerrado' : 'abierto',
+        creado: found ? found.obj.creado : new Date().toISOString()
+      };
+      if (found) writeRow_('jobs', found.row, row);
+      else appendRow_('jobs', row);
+      return row;
+    });
+  } },
+
+  sheetUrl: { admin: true, fn: function () { return { url: spreadsheet_().getUrl() }; } }
+};
+
+/* ------------------------------------------------------------------ */
+/* Sesiones y PIN                                                      */
+/* ------------------------------------------------------------------ */
+
+function hashPin_(pin, salt) {
+  var bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, salt + ':' + pin, Utilities.Charset.UTF_8);
+  return Utilities.base64Encode(bytes);
+}
+
+function secret_() {
+  var s = PropertiesService.getScriptProperties().getProperty('TOKEN_SECRET');
+  if (!s) throw new AppError('Backend sin configurar: ejecuta setup()');
+  return s;
+}
+
+function sign_(text) {
+  return Utilities.base64EncodeWebSafe(Utilities.computeHmacSha256Signature(text, secret_()));
+}
+
+function makeToken_(w) {
+  // La firma cubre el hash del PIN: cambiar el PIN invalida las sesiones abiertas.
+  var payload = { id: w.id, exp: Date.now() + TOKEN_DAYS * 864e5, v: w.pinHash.slice(0, 8) };
+  var body = Utilities.base64EncodeWebSafe(JSON.stringify(payload));
+  return body + '.' + sign_(body);
+}
+
+function verifyToken_(token) {
+  var parts = String(token || '').split('.');
+  if (parts.length !== 2 || sign_(parts[0]) !== parts[1]) throw new AppError('Sesión no válida', 'auth');
+  var p = JSON.parse(Utilities.newBlob(Utilities.base64DecodeWebSafe(parts[0])).getDataAsString());
+  if (p.exp < Date.now()) throw new AppError('Sesión caducada', 'auth');
+  var w = findById_('workers', p.id);
+  if (!w || !isTrue_(w.activo) || w.pinHash.slice(0, 8) !== p.v) throw new AppError('Sesión no válida', 'auth');
+  return { id: w.id, nombre: w.nombre, rol: w.rol };
+}
+
+function addWorker_(nombre, rol, pin) {
+  var salt = Utilities.getUuid();
+  var w = {
+    id: Utilities.getUuid(), nombre: nombre, rol: rol, pinHash: hashPin_(pin, salt), salt: salt,
+    activo: 'TRUE', creado: new Date().toISOString()
+  };
+  appendRow_('workers', w);
+  return { id: w.id, nombre: w.nombre, rol: w.rol, activo: true };
+}
+
+/* ------------------------------------------------------------------ */
+/* Hoja de cálculo                                                     */
+/* ------------------------------------------------------------------ */
+
+function spreadsheet_() {
+  var id = PropertiesService.getScriptProperties().getProperty('SPREADSHEET_ID');
+  if (!id) throw new AppError('Backend sin configurar: ejecuta setup()');
+  return SpreadsheetApp.openById(id);
+}
+
+function sheet_(key) {
+  return spreadsheet_().getSheetByName(SHEETS[key].name);
+}
+
+function readAll_(key) {
+  var sh = sheet_(key);
+  var last = sh.getLastRow();
+  if (last < 2) return [];
+  var cols = SHEETS[key].cols;
+  return sh.getRange(2, 1, last - 1, cols.length).getValues().map(function (r) { return toObj_(cols, r); });
+}
+
+function toObj_(cols, r) {
+  var o = {};
+  cols.forEach(function (c, i) { o[c] = r[i] instanceof Date ? r[i] : (r[i] === null ? '' : r[i]); });
+  return o;
+}
+
+function findRow_(key, id) {
+  if (!id) return null;
+  var sh = sheet_(key);
+  var last = sh.getLastRow();
+  if (last < 2) return null;
+  var ids = sh.getRange(2, 1, last - 1, 1).getValues();
+  for (var i = 0; i < ids.length; i++) {
+    if (String(ids[i][0]) === String(id)) {
+      var cols = SHEETS[key].cols;
+      var vals = sh.getRange(i + 2, 1, 1, cols.length).getValues()[0];
+      return { row: i + 2, obj: toObj_(cols, vals) };
+    }
+  }
+  return null;
+}
+
+function findById_(key, id) {
+  var f = findRow_(key, id);
+  return f ? f.obj : null;
+}
+
+function rowValues_(key, obj) {
+  return [SHEETS[key].cols.map(function (c) { return obj[c] === undefined ? '' : obj[c]; })];
+}
+
+function appendRow_(key, obj) {
+  var sh = sheet_(key);
+  var vals = rowValues_(key, obj);
+  sh.getRange(sh.getLastRow() + 1, 1, 1, vals[0].length).setNumberFormat('@').setValues(vals);
+}
+
+function writeRow_(key, row, obj) {
+  var vals = rowValues_(key, obj);
+  sheet_(key).getRange(row, 1, 1, vals[0].length).setNumberFormat('@').setValues(vals);
+}
+
+function withLock_(fn) {
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) throw new AppError('El servidor está ocupado, inténtalo otra vez');
+  try {
+    return fn();
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function activeJobs_() {
+  return readAll_('jobs')
+    .filter(function (j) { return j.estado !== 'cerrado'; })
+    .map(function (j) { return { id: j.id, nombre: j.nombre, cliente: j.cliente, direccion: j.direccion }; });
+}
+
+function cleanEntry_(e) {
+  var out = {};
+  SHEETS.entries.cols.forEach(function (c) { out[c] = e[c]; });
+  out.fecha = dateStr_(e.fecha);
+  out.horas = Number(e.horas);
+  return out;
+}
+
+function dateStr_(v) {
+  if (v instanceof Date) return Utilities.formatDate(v, Session.getScriptTimeZone(), 'yyyy-MM-dd');
+  return String(v || '');
+}
+
+function isTrue_(v) {
+  return v === true || String(v).toUpperCase() === 'TRUE';
+}

@@ -117,3 +117,23 @@ test('trabajo sin Holded no se puede enviar', () => {
   assert.match(post({ action: 'billToHolded', token: admin.token, trabajoId: j.id, entryIds: ['z'], precio: 30 }).error, /Exportar/);
   assert.strictEqual(post({ action: 'billingInfo', token: admin.token, trabajoId: j.id }).data.holded, false);
 });
+
+test('desplazamiento: línea al final con precio editable', () => {
+  const { post, h, admin, job, add } = setup();
+  add('a', '2026-12-10', 2);
+  add('b', '2026-12-12', 1);
+  const r = post({ action: 'billToHolded', token: admin.token, trabajoId: job.id, entryIds: ['a', 'b'], precio: 40, desplazamiento: 25 });
+  assert.ok(r.ok, r.error);
+  const lines = h.invoices[r.data.invoiceId].lines;
+  const last = lines[lines.length - 1];
+  assert.strictEqual(lines.length, 4);
+  assert.strictEqual(last.name, 'Desplazamiento');
+  assert.strictEqual(last.units, 2);
+  assert.strictEqual(last.price, 25);
+  assert.strictEqual(last.description, '10/12/2026, 12/12/2026');
+  assert.strictEqual(post({ action: 'billingInfo', token: admin.token, trabajoId: job.id }).data.lastTravel, 25);
+  // 0 = sin línea de desplazamiento
+  add('c', '2026-12-13', 1);
+  const r2 = post({ action: 'billToHolded', token: admin.token, trabajoId: job.id, entryIds: ['c'], precio: 40, desplazamiento: 0 });
+  assert.strictEqual(h.invoices[r2.data.invoiceId].lines.length, 5);
+});

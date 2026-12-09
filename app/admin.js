@@ -359,12 +359,21 @@ export async function renderAdminSettings($el) {
 // ---------------------------------------------------------------- facturación
 
 const IVA = [['s_iva_21', '21 %', 21], ['s_iva_10', '10 %', 10], ['s_iva_4', '4 %', 4], ['s_iva_0', '0 %', 0]];
-const billing = { key: '', precio: '', iva: 's_iva_21', agrupar: false, precios: {}, unchecked: new Set() };
+const billing = { key: '', precio: '', desplazamiento: '', iva: 's_iva_21', agrupar: false, precios: {}, unchecked: new Set() };
 const eur = (n) => Number(n).toLocaleString('es-ES', { style: 'currency', currency: 'EUR' });
 const dEs = (iso) => String(iso).split('-').reverse().join('/');
 
 // Misma redacción que las líneas que el servidor envía a Holded (backend/Code.gs, invoiceItems_).
 function billingLines(entries) {
+  const lines = hourLines(entries);
+  const travel = Number(billing.desplazamiento);
+  if (entries.length && billing.desplazamiento !== '' && travel > 0) {
+    lines.push({ name: 'Desplazamiento', description: entries.map((e) => dEs(e.fecha)).join(', '), units: entries.length, price: travel });
+  }
+  return lines;
+}
+
+function hourLines(entries) {
   const priceOf = (e) => Number(billing.precios[e.id] !== undefined && billing.precios[e.id] !== '' ? billing.precios[e.id] : billing.precio);
   if (billing.agrupar && entries.length) {
     const desde = dEs(entries[0].fecha);
@@ -418,7 +427,7 @@ export async function viewBilling() {
     const key = e.trabajoId ? 'j:' + e.trabajoId : 'c:' + (e.cliente || '');
     if (!groups.has(key)) {
       const job = jobs.find((j) => j.id === e.trabajoId);
-      groups.set(key, { key, trabajoId: e.trabajoId, label: jobLabel(job ? { trabajo: job.nombre, cliente: job.cliente } : e), presupuesto: job?.presupuesto, entries: [] });
+      groups.set(key, { key, trabajoId: e.trabajoId, label: (job ? job.cliente || job.nombre : e.cliente) || 'Sin cliente', presupuesto: job?.presupuesto, entries: [] });
     }
     groups.get(key).entries.push(e);
   }
@@ -437,7 +446,7 @@ export async function viewBilling() {
     </section>
     <div id="bill"></div>`;
   if (!g) return;
-  $v.querySelector('#group').onchange = (ev) => { billing.key = ev.target.value; billing.precios = {}; billing.unchecked.clear(); billing.precio = ''; viewBilling(); };
+  $v.querySelector('#group').onchange = (ev) => { billing.key = ev.target.value; billing.precios = {}; billing.unchecked.clear(); billing.precio = ''; billing.desplazamiento = ''; viewBilling(); };
 
   let info = { holded: false, lastPrice: null, invoice: null };
   if (g.trabajoId) {
@@ -445,6 +454,7 @@ export async function viewBilling() {
   }
   if (!isCurrent('facturacion')) return;
   if (billing.precio === '' && info.lastPrice != null) billing.precio = info.lastPrice;
+  if (billing.desplazamiento === '' && info.lastTravel != null) billing.desplazamiento = info.lastTravel;
   renderBill($v.querySelector('#bill'), g, info);
 }
 
@@ -487,6 +497,7 @@ function renderBill($el, g, info) {
       </table>
       <div class="grid three">
         <label>Precio por hora (€, sin IVA)<input id="precio" type="number" min="0" step="0.5" inputmode="decimal" value="${esc(billing.precio)}"></label>
+        <label>Desplazamiento (€ por visita, 0 = sin cargo)<input id="desplazamiento" type="number" min="0" step="0.5" inputmode="decimal" value="${esc(billing.desplazamiento)}"></label>
         <label>IVA<select id="iva">${IVA.map(([k, l]) => `<option value="${k}" ${k === billing.iva ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
         <label>Líneas en la factura<select id="agrupar"><option value="">Una línea por visita</option><option value="1" ${billing.agrupar ? 'selected' : ''}>Una sola línea con todas las horas</option></select></label>
       </div>
@@ -510,6 +521,7 @@ function renderBill($el, g, info) {
   });
   $el.querySelectorAll('[data-price]').forEach((i) => { i.oninput = () => { billing.precios[i.dataset.price] = i.value; draw(); }; });
   $el.querySelector('#precio').oninput = (ev) => { billing.precio = ev.target.value; draw(); };
+  $el.querySelector('#desplazamiento').oninput = (ev) => { billing.desplazamiento = ev.target.value; draw(); };
   $el.querySelector('#iva').onchange = (ev) => { billing.iva = ev.target.value; draw(); };
   $el.querySelector('#agrupar').onchange = (ev) => { billing.agrupar = !!ev.target.value; draw(); };
 
@@ -521,6 +533,7 @@ function renderBill($el, g, info) {
   };
   const params = (sel) => ({
     trabajoId: g.trabajoId, entryIds: sel.map((e) => e.id), precio: billing.precio === '' ? null : Number(billing.precio),
+    desplazamiento: billing.desplazamiento === '' ? null : Number(billing.desplazamiento),
     precios: Object.fromEntries(Object.entries(billing.precios).filter(([, v]) => v !== '')), iva: billing.iva, agrupar: billing.agrupar
   });
   const done = () => { billing.precios = {}; billing.unchecked.clear(); viewBilling(); };

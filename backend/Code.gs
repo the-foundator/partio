@@ -410,6 +410,7 @@ var ACTIONS = {
     var info = {
       job: job,
       lastPrice: lastPrice_(job),
+      lastTravel: lastTravel_(job),
       holded: !!holdedKey_() && !!(job.holdedContactId || job.holdedEstimateId),
       invoice: null
     };
@@ -492,7 +493,7 @@ var ACTIONS = {
         writeRow_('jobs', found.row, found.obj);
       }
     });
-    saveLastPrice_(job, req.precio);
+    saveLastPrice_(job, req.precio, req.desplazamiento);
     return {
       invoiceId: invoiceId, numero: inv.document_number || '', created: created,
       lines: items.length, horas: sumHours_(entries), total: inv.total, warning: warning
@@ -505,7 +506,7 @@ var ACTIONS = {
     var job = req.trabajoId ? findById_('jobs', req.trabajoId) : null;
     var entries = billableEntries_(job, req.entryIds);
     withLock_(function () { markEntries_(entries.map(function (e) { return e.id; }), factura); });
-    if (job) saveLastPrice_(job, req.precio);
+    if (job) saveLastPrice_(job, req.precio, req.desplazamiento);
     return { changed: entries.length };
   } }
 };
@@ -545,22 +546,7 @@ function invoiceItems_(entries, req) {
     if (!(p >= 0)) throw new AppError('Falta el precio por hora');
     return p;
   };
-  if (req.agrupar) {
-    var p = priceOf(entries[0]);
-    var desde = fmtDateEs_(entries[0].fecha);
-    var hasta = fmtDateEs_(entries[entries.length - 1].fecha);
-    return [{
-      name: 'Horas de mantenimiento (' + entries.length + ' visitas, ' + (desde === hasta ? desde : desde + ' a ' + hasta) + ')',
-      type: 'service',
-      description: entries.map(function (e) {
-        return fmtDateEs_(e.fecha) + ' · ' + e.trabajador + ' · ' + e.horas + ' h' + (e.descripcion ? ' · ' + e.descripcion : '');
-      }).join('\n'),
-      units: sumHours_(entries),
-      price: p,
-      taxes: taxes
-    }];
-  }
-  return entries.map(function (e) {
+  var lines = req.agrupar ? groupedItems_(entries, priceOf, taxes) : entries.map(function (e) {
     var desc = [e.descripcion, e.materiales ? 'Materiales: ' + e.materiales : '', e.direccion].filter(String).join('\n');
     return {
       name: (e.tipo || 'Mantenimiento') + ' ' + fmtDateEs_(e.fecha) + ' · ' + e.trabajador +
@@ -572,6 +558,33 @@ function invoiceItems_(entries, req) {
       taxes: taxes
     };
   });
+  var travel = Number(req.desplazamiento);
+  if (req.desplazamiento !== '' && req.desplazamiento != null && travel > 0) {
+    lines.push({
+      name: 'Desplazamiento',
+      type: 'service',
+      description: entries.map(function (e) { return fmtDateEs_(e.fecha); }).join(', '),
+      units: entries.length,
+      price: travel,
+      taxes: taxes
+    });
+  }
+  return lines;
+}
+
+function groupedItems_(entries, priceOf, taxes) {
+  var desde = fmtDateEs_(entries[0].fecha);
+  var hasta = fmtDateEs_(entries[entries.length - 1].fecha);
+  return [{
+    name: 'Horas de mantenimiento (' + entries.length + ' visitas, ' + (desde === hasta ? desde : desde + ' a ' + hasta) + ')',
+    type: 'service',
+    description: entries.map(function (e) {
+      return fmtDateEs_(e.fecha) + ' · ' + e.trabajador + ' · ' + e.horas + ' h' + (e.descripcion ? ' · ' + e.descripcion : '');
+    }).join('\n'),
+    units: sumHours_(entries),
+    price: priceOf(entries[0]),
+    taxes: taxes
+  }];
 }
 
 function getInvoice_(id) {
@@ -630,10 +643,17 @@ function lastPrice_(job) {
   return v === null ? null : Number(v);
 }
 
-function saveLastPrice_(job, precio) {
-  if (Number(precio) >= 0 && precio !== '' && precio != null) {
-    PropertiesService.getScriptProperties().setProperty(priceKey_(job), String(Number(precio)));
+function saveLastPrice_(job, precio, desplazamiento) {
+  var props = PropertiesService.getScriptProperties();
+  if (Number(precio) >= 0 && precio !== '' && precio != null) props.setProperty(priceKey_(job), String(Number(precio)));
+  if (Number(desplazamiento) >= 0 && desplazamiento !== '' && desplazamiento != null) {
+    props.setProperty('TRAVEL_' + priceKey_(job).slice(6), String(Number(desplazamiento)));
   }
+}
+
+function lastTravel_(job) {
+  var v = PropertiesService.getScriptProperties().getProperty('TRAVEL_' + priceKey_(job).slice(6));
+  return v === null ? null : Number(v);
 }
 
 /* ------------------------------------------------------------------ */

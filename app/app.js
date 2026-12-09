@@ -4,7 +4,7 @@ import {
 } from './api.js';
 import { viewReview, viewSummary, viewJobs, viewBilling, renderAdminSettings } from './admin.js';
 import {
-  esc, today, nowTime, uuid, fmtHours, fmtDate, hoursBetween, toast, weekStart, entryCache
+  esc, today, uuid, fmtHours, fmtDate, toast, weekStart, entryCache
 } from './ui.js';
 
 const $view = document.getElementById('view');
@@ -137,31 +137,28 @@ async function viewEntryForm(editId) {
       <h1>${editing ? 'Editar visita' : 'Nueva visita'}</h1>
       ${editing && editing.trabajador && editing.trabajadorId !== store.session().user.id ? `<p class="muted">Visita de <strong>${esc(editing.trabajador)}</strong>${editing.estado === 'aprobada' ? ' · ya aprobada' : ''}</p>` : ''}
       <div class="grid">
-        <label class="span2">Trabajo / cliente
+        <label class="span2">Cliente
           <select name="trabajoId">
-            <option value="">— Elige un trabajo —</option>
-            ${cfg.jobs.map((j) => `<option value="${esc(j.id)}">${esc(j.nombre)}${j.cliente ? ' · ' + esc(j.cliente) : ''}</option>`).join('')}
+            <option value="">— Elige un cliente —</option>
+            ${cfg.jobs.map((j) => {
+              const dup = cfg.jobs.filter((x) => x.cliente === j.cliente).length > 1;
+              const label = (j.cliente || j.nombre) + (dup ? ` (${j.presupuesto || j.nombre})` : '');
+              return `<option value="${esc(j.id)}">${esc(label)}</option>`;
+            }).join('')}
             <option value="__otro">Otro cliente (escribir)</option>
           </select>
         </label>
-        <label class="span2" id="cliente-wrap" hidden>Cliente
+        <label class="span2" id="cliente-wrap" hidden>Nombre del cliente
           <input name="cliente" autocomplete="off">
         </label>
-        <label>Fecha <input type="date" name="fecha" required></label>
-        <label>Tipo de trabajo
-          <select name="tipo">${cfg.workTypes.map((t) => `<option>${esc(t)}</option>`).join('')}</select>
-        </label>
-        <label>Hora de inicio
-          <span class="row"><input type="time" name="inicio"><button type="button" class="small" data-now="inicio">Ahora</button></span>
-        </label>
-        <label>Hora de fin
-          <span class="row"><input type="time" name="fin"><button type="button" class="small" data-now="fin">Ahora</button></span>
-        </label>
-        <label>Horas trabajadas <input type="number" name="horas" min="0.25" max="24" step="0.25" inputmode="decimal" required></label>
-        <span></span>
-        <label class="span2">Dirección
+        <label class="span2">Ubicación
           <span class="row"><input name="direccion" autocomplete="off"><button type="button" class="small" id="gps">📍 Mi ubicación</button></span>
           <small id="gps-status" class="muted"></small>
+        </label>
+        <label>Fecha <input type="date" name="fecha" required></label>
+        <label>Horas trabajadas <input type="number" name="horas" min="0.25" max="24" step="0.25" inputmode="decimal" required></label>
+        <label class="span2">Tipo de trabajo
+          <select name="tipo">${cfg.workTypes.map((t) => `<option>${esc(t)}</option>`).join('')}</select>
         </label>
         <label class="span2">Trabajo realizado
           <textarea name="descripcion" rows="3" placeholder="Qué se ha hecho"></textarea>
@@ -185,7 +182,7 @@ async function viewEntryForm(editId) {
   const fields = f.elements;
   const $clienteWrap = f.querySelector('#cliente-wrap');
   fields.trabajoId.value = otherClient ? '__otro' : (e.trabajoId || '');
-  for (const k of ['cliente', 'fecha', 'inicio', 'fin', 'horas', 'tipo', 'direccion', 'descripcion', 'materiales', 'notas']) {
+  for (const k of ['cliente', 'fecha', 'horas', 'tipo', 'direccion', 'descripcion', 'materiales', 'notas']) {
     if (e[k] != null && e[k] !== '') fields[k].value = e[k];
   }
   let autoAddr = false;
@@ -203,16 +200,6 @@ async function viewEntryForm(editId) {
   };
   fields.trabajoId.onchange = onJob;
   onJob();
-
-  const recalc = () => {
-    const h = hoursBetween(fields.inicio.value, fields.fin.value);
-    if (h !== '') fields.horas.value = h;
-  };
-  fields.inicio.onchange = recalc;
-  fields.fin.onchange = recalc;
-  f.querySelectorAll('[data-now]').forEach((b) => {
-    b.onclick = () => { fields[b.dataset.now].value = nowTime(); recalc(); };
-  });
 
   const $gpsStatus = f.querySelector('#gps-status');
   const locate = () => {
@@ -252,7 +239,7 @@ async function viewEntryForm(editId) {
     const jobId = fields.trabajoId.value;
     const horas = Number(String(fields.horas.value).replace(',', '.'));
     const problems = [];
-    if (!jobId) problems.push('elige un trabajo');
+    if (!jobId) problems.push('elige el cliente');
     if (jobId === '__otro' && !fields.cliente.value.trim()) problems.push('escribe el cliente');
     if (!fields.fecha.value) problems.push('pon la fecha');
     if (!(horas > 0 && horas <= 24)) problems.push('pon las horas trabajadas');
@@ -266,8 +253,8 @@ async function viewEntryForm(editId) {
       trabajoId: jobId === '__otro' ? '' : jobId,
       cliente: jobId === '__otro' ? fields.cliente.value.trim() : '',
       fecha: fields.fecha.value,
-      inicio: fields.inicio.value,
-      fin: fields.fin.value,
+      inicio: editing ? editing.inicio || '' : '',
+      fin: editing ? editing.fin || '' : '',
       horas,
       tipo: fields.tipo.value,
       direccion: fields.direccion.value.trim(),
@@ -322,7 +309,7 @@ async function viewMyEntries() {
       : '<span class="tag">Pendiente</span>';
     const jobName = (e) => {
       const j = store.config().jobs.find((x) => x.id === e.trabajoId) || {};
-      return [e.trabajo || j.nombre, e.cliente || j.cliente].filter(Boolean).join(' · ');
+      return e.cliente || j.cliente || e.trabajo || j.nombre || '';
     };
 
     $view.innerHTML = `

@@ -46,3 +46,24 @@ export const addDays = (iso, n) => {
 
 // Visitas vistas en pantalla (propias o, para el administrador, de todos), para poder editarlas.
 export const entryCache = new Map();
+
+export const eur = (n) => Number(n || 0).toLocaleString('es-ES', { style: 'currency', currency: 'EUR' });
+export const ESTADO_LABEL = { por_hacer: 'Por hacer', por_firmar: 'Por firmar', hecho: 'Hecho', facturado: 'Facturado' };
+export const ESTADO_TAG = {
+  por_hacer: '<span class="tag warn">Por hacer</span>',
+  por_firmar: '<span class="tag">Por firmar</span>',
+  hecho: '<span class="tag ok">Hecho</span>',
+  facturado: '<span class="tag ok">Facturado</span>'
+};
+
+const r2 = (n) => Math.round(Number(n) * 100) / 100;
+/** Importes de un parte (los mismos que calcula el servidor en saveEntry). */
+export function partTotals(e, cfg) {
+  const precioHora = Number(e.precioHora) || cfg.precioHora || 40;
+  const materiales = (e.materialesLista || e.materiales || []).filter?.((m) => m && (m.nombre || Number(m.precio))) || [];
+  const importeHoras = r2(Number(e.horas || 0) * precioHora);
+  const desp = e.desplazamiento && cfg.desplazamientos[e.desplazamiento];
+  const importeDesplazamiento = desp ? desp.precio : 0;
+  const importeMateriales = r2(materiales.reduce((s, m) => s + (Number(String(m.precio).replace(',', '.')) || 0), 0));
+  return { precioHora, materiales, importeHoras, importeDesplazamiento, importeMateriales, total: r2(importeHoras + importeDesplazamiento + importeMateriales) };
+}

@@ -2,9 +2,9 @@
 
 Software para integrar partes de trabajo a Holded.
 
-Los técnicos registran cada visita de mantenimiento desde la tablet (trabajo, horas, dirección con GPS, trabajo realizado y materiales). El administrador revisa las horas y las añade a la factura del presupuesto en Holded.
+Los técnicos rellenan el **parte de trabajo** en la tablet (cliente, dirección con GPS, tipo de trabajo, descripción, materiales, horas y desplazamiento). El cliente lo lee y lo **firma en la misma tablet**. El administrador añade los partes firmados a la factura del presupuesto en Holded.
 
-**Web de la app:** https://the-foundator.github.io/partio/ (cuando esté publicada)
+**Web de la app:** https://the-foundator.github.io/partio/
 
 ## Cómo está hecho
 
@@ -19,20 +19,31 @@ Los técnicos registran cada visita de mantenimiento desde la tablet (trabajo, h
 - [x] **Hito 1: registro de horas.** Entrar con PIN, nueva visita con GPS, mis horas, modo sin conexión, gestión de trabajadores y trabajos.
 - [x] **Hito 2: revisión y clientes.** Trabajos desde los presupuestos de Holded, pantalla de revisión (aprobar visitas) y resumen de horas.
 - [x] **Hito 3: facturación.** Añadir las horas aprobadas a la factura en borrador que sale del presupuesto en Holded, con exportación CSV como alternativa.
+- [x] **Partes con firma.** Tres estados (por hacer, por firmar, hecho), precio fijo de 40 €/h, desplazamiento de 20 € o 30 €, tabla de materiales y firma del cliente en la tablet.
 - [ ] **Prueba real** con la cuenta de Holded de la empresa antes del 1 de enero.
+
+## Estados del parte
+
+| Estado | Cuándo |
+|---|---|
+| **Por hacer** | El técnico ha pulsado *Guardar borrador*: el parte está a medias. |
+| **Por firmar** | El técnico ha pulsado *Guardar parte*. Sale el parte con los importes para que el cliente lo lea. Si no está de acuerdo, *Editar parte* y volver a guardar. |
+| **Hecho** | El cliente ha firmado con el dedo. Ya no se puede cambiar (el administrador puede *Reabrir*, que borra la firma). |
+| **Facturado** | El administrador lo ha pasado a Holded. |
+
+Importes: horas × **40 €** (fijo), desplazamiento **menos de 50 km = 20 €**, **más de 50 km = 30 €**, más la suma de los materiales. Todo sin IVA. Se cambian en `backend/Code.gs` (`PRECIO_HORA` y `DESPLAZAMIENTOS`).
 
 ## Cómo se factura
 
 1. El trabajo se abre desde un presupuesto de Holded (*Trabajos*).
-2. Los técnicos registran sus visitas en ese trabajo.
-3. El administrador aprueba las visitas (*Revisión*).
-4. En *Facturación* elige el trabajo, pone el precio por hora (la app recuerda el último de cada cliente) y pulsa **Añadir a la factura en Holded**:
-   - la primera vez, la app convierte el presupuesto en una **factura en borrador** y le añade las horas;
-   - las siguientes, añade las horas a esa misma factura mientras siga en borrador;
-   - si la factura ya está aprobada, no la toca y ofrece crear una factura nueva solo con las horas.
-5. El administrador revisa la factura en Holded y la aprueba. Las visitas quedan marcadas como *facturadas* y no se pueden cobrar dos veces.
+2. Los técnicos hacen los partes de ese cliente y el cliente los firma.
+3. En *Facturación* el administrador elige el cliente, marca los partes firmados y pulsa **Añadir a la factura en Holded**. Cada parte añade una línea de horas, una de desplazamiento y una por material:
+   - la primera vez, la app convierte el presupuesto en una **factura en borrador** y le añade las líneas;
+   - las siguientes, las añade a esa misma factura mientras siga en borrador;
+   - si la factura ya está aprobada, no la toca y ofrece crear una factura nueva solo con los partes.
+4. El administrador revisa la factura en Holded y la aprueba. Los partes quedan *facturados* y no se pueden cobrar dos veces.
 
-Sin clave de Holded, **Exportar CSV** descarga las mismas líneas y **Marcar como facturadas** apunta el número de factura.
+Sin clave de Holded, **Exportar CSV** descarga las mismas líneas y **Marcar como facturados** apunta el número de factura.
 
 ## Puesta en marcha (una sola vez)
 
@@ -44,7 +55,7 @@ Sin clave de Holded, **Exportar CSV** descarga las mismas líneas y **Marcar com
 
 ## Instalar en la tablet
 
-Abre la web en Chrome (Android) o Safari (iPad) y elige **Añadir a pantalla de inicio**. La app se abrirá como una aplicación normal y funcionará sin cobertura: las visitas se guardan en la tablet y se envían solas al volver la conexión.
+Abre la web en Chrome (Android) o Safari (iPad) y elige **Añadir a pantalla de inicio**. La app se abrirá como una aplicación normal y funcionará sin cobertura: los partes (y las firmas) se guardan en la tablet y se envían solas al volver la conexión.
 
 ## Desarrollo
 

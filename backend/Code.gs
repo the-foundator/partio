@@ -16,17 +16,32 @@ var SHEETS = {
       'presupuesto', 'holdedInvoiceId', 'factura']
   },
   entries: {
-    name: 'Visitas',
+    name: 'Partes',
+    oldName: 'Visitas',
     cols: ['id', 'trabajadorId', 'trabajador', 'trabajoId', 'trabajo', 'cliente', 'fecha', 'inicio', 'fin',
       'horas', 'tipo', 'direccion', 'lat', 'lng', 'descripcion', 'materiales', 'notas', 'estado',
-      'facturaHolded', 'creado', 'modificado']
+      'facturaHolded', 'creado', 'modificado',
+      'numero', 'desplazamiento', 'precioHora', 'importeHoras', 'importeDesplazamiento', 'importeMateriales',
+      'total', 'firma', 'firmante', 'firmadoEn']
   }
 };
+
+/** Precio fijo por hora (sin IVA). */
+var PRECIO_HORA = 40;
+/** Opciones de desplazamiento que elige el técnico (precio sin IVA). */
+var DESPLAZAMIENTOS = {
+  menos50: { label: 'Menos de 50 km', precio: 20 },
+  mas50: { label: 'Más de 50 km', precio: 30 }
+};
+/** Estados del parte: por_hacer (borrador), por_firmar (guardado), hecho (firmado), facturado. */
+var ESTADOS = ['por_hacer', 'por_firmar', 'hecho', 'facturado'];
+var LEGACY_ESTADOS = { pendiente: 'por_firmar', aprobada: 'hecho', facturada: 'facturado' };
+var MAX_FIRMA = 48000;
 
 var TOKEN_DAYS = 120;
 var MAX_PIN_FAILS = 5;
 var LOCK_MINUTES = 15;
-var WORK_TYPES = ['Mantenimiento', 'Reparación', 'Revisión', 'Instalación', 'Otro'];
+var WORK_TYPES = ['Mantenimiento', 'Reparación', 'Instalación'];
 
 /* ------------------------------------------------------------------ */
 /* Instalación                                                         */
@@ -49,7 +64,8 @@ function setup() {
   }
   Object.keys(SHEETS).forEach(function (k) {
     var def = SHEETS[k];
-    var sh = ss.getSheetByName(def.name) || ss.insertSheet(def.name);
+    var sh = ss.getSheetByName(def.name) || (def.oldName && ss.getSheetByName(def.oldName)) || ss.insertSheet(def.name);
+    if (sh.getName() !== def.name) sh.setName(def.name);
     sh.getRange(1, 1, 1, def.cols.length).setValues([def.cols]).setFontWeight('bold');
     sh.setFrozenRows(1);
   });
@@ -137,27 +153,45 @@ var ACTIONS = {
   me: { fn: function (req, user) { return user; } },
 
   config: { fn: function () {
-    return { jobs: activeJobs_(), workTypes: WORK_TYPES };
+    return { jobs: activeJobs_(), workTypes: WORK_TYPES, precioHora: PRECIO_HORA, desplazamientos: DESPLAZAMIENTOS };
   } },
 
   saveEntry: { fn: function (req, user) {
     var e = req.entry || {};
-    if (!e.id) throw new AppError('Falta el identificador de la visita');
+    if (!e.id) throw new AppError('Falta el identificador del parte');
     if (!e.fecha) throw new AppError('Falta la fecha');
-    var horas = Number(e.horas);
-    if (!(horas > 0 && horas <= 24)) throw new AppError('Horas no válidas');
+    var estado = e.estado || 'por_firmar';
+    if (['por_hacer', 'por_firmar', 'hecho'].indexOf(estado) < 0) throw new AppError('Estado no válido');
+    var horas = Number(e.horas || 0);
+    if (!(horas >= 0 && horas <= 24)) throw new AppError('Horas no válidas');
+    if (estado !== 'por_hacer' && !(horas > 0)) throw new AppError('Faltan las horas trabajadas');
+    var desplazamiento = String(e.desplazamiento || '');
+    if (desplazamiento && !DESPLAZAMIENTOS[desplazamiento]) throw new AppError('Desplazamiento no válido');
+    var materiales = parseMaterials_(e.materiales);
+    var firma = '';
+    if (estado === 'hecho') {
+      firma = String(e.firma || '');
+      if (firma.indexOf('data:image/') !== 0) throw new AppError('Falta la firma del cliente');
+      if (firma.length > MAX_FIRMA) throw new AppError('La firma es demasiado grande, bórrala y firma otra vez');
+    }
 
     return withLock_(function () {
       var existing = findRow_('entries', e.id);
       if (existing) {
-        var old = existing.obj;
-        if (old.trabajadorId !== user.id && user.rol !== 'admin') throw new AppError('No es tu visita');
-        if (old.estado !== 'pendiente' && user.rol !== 'admin') {
-          throw new AppError('Esta visita ya está aprobada y no se puede cambiar');
+        var old = cleanEntry_(existing.obj);
+        if (old.trabajadorId !== user.id && user.rol !== 'admin') throw new AppError('No es tu parte');
+        if (old.estado === 'facturado') throw new AppError('Este parte ya está facturado y no se puede cambiar');
+        if (old.estado === 'hecho' && estado === 'hecho' && existing.obj.firma === firma) return old; // reenvío
+        if (old.estado === 'hecho' && user.rol !== 'admin') {
+          throw new AppError('Este parte ya está firmado y no se puede cambiar');
         }
+        // Si el cliente ya firmó y el administrador lo corrige, vuelve a necesitar firma.
       }
       var job = e.trabajoId ? findById_('jobs', e.trabajoId) : null;
       var now = new Date().toISOString();
+      var importeHoras = round2_(horas * PRECIO_HORA);
+      var importeDesp = desplazamiento ? DESPLAZAMIENTOS[desplazamiento].precio : 0;
+      var importeMat = round2_(materiales.reduce(function (s, m) { return s + m.precio; }, 0));
       var row = {
         id: e.id,
         trabajadorId: existing ? existing.obj.trabajadorId : user.id,
@@ -166,20 +200,30 @@ var ACTIONS = {
         trabajo: job ? job.nombre : '',
         cliente: job ? job.cliente : String(e.cliente || ''),
         fecha: String(e.fecha),
-        inicio: String(e.inicio || ''),
-        fin: String(e.fin || ''),
-        horas: Math.round(horas * 100) / 100,
+        inicio: existing ? existing.obj.inicio : '',
+        fin: existing ? existing.obj.fin : '',
+        horas: round2_(horas),
         tipo: String(e.tipo || ''),
         direccion: String(e.direccion || ''),
         lat: e.lat == null ? '' : e.lat,
         lng: e.lng == null ? '' : e.lng,
         descripcion: String(e.descripcion || ''),
-        materiales: String(e.materiales || ''),
+        materiales: JSON.stringify(materiales),
         notas: String(e.notas || ''),
-        estado: existing ? existing.obj.estado : 'pendiente',
+        estado: estado,
         facturaHolded: existing ? existing.obj.facturaHolded : '',
         creado: existing ? existing.obj.creado : now,
-        modificado: now
+        modificado: now,
+        numero: existing && existing.obj.numero ? existing.obj.numero : nextNumero_(),
+        desplazamiento: desplazamiento,
+        precioHora: PRECIO_HORA,
+        importeHoras: importeHoras,
+        importeDesplazamiento: importeDesp,
+        importeMateriales: importeMat,
+        total: round2_(importeHoras + importeDesp + importeMat),
+        firma: firma,
+        firmante: estado === 'hecho' ? String(e.firmante || '').slice(0, 100) : '',
+        firmadoEn: estado === 'hecho' ? (existing && existing.obj.firma === firma && existing.obj.firmadoEn ? existing.obj.firmadoEn : now) : ''
       };
       if (existing) writeRow_('entries', existing.row, row);
       else appendRow_('entries', row);
@@ -187,13 +231,21 @@ var ACTIONS = {
     });
   } },
 
+  getEntry: { fn: function (req, user) {
+    var f = findRow_('entries', req.id);
+    if (!f) throw new AppError('Parte no encontrado');
+    if (f.obj.trabajadorId !== user.id && user.rol !== 'admin') throw new AppError('No es tu parte');
+    return cleanEntry_(f.obj, true);
+  } },
+
   deleteEntry: { fn: function (req, user) {
     return withLock_(function () {
       var found = findRow_('entries', req.id);
       if (!found) return { deleted: false };
       var e = found.obj;
-      if (e.trabajadorId !== user.id && user.rol !== 'admin') throw new AppError('No es tu visita');
-      if (e.estado !== 'pendiente') throw new AppError('Solo se pueden borrar visitas pendientes');
+      var estado = cleanEntry_(e).estado;
+      if (e.trabajadorId !== user.id && user.rol !== 'admin') throw new AppError('No es tu parte');
+      if (estado === 'hecho' || estado === 'facturado') throw new AppError('No se puede borrar un parte firmado');
       sheet_('entries').deleteRow(found.row);
       return { deleted: true };
     });
@@ -298,9 +350,8 @@ var ACTIONS = {
       .sort(function (a, b) { return (b.fecha + b.inicio).localeCompare(a.fecha + a.inicio); });
   } },
 
-  setEntriesStatus: { admin: true, fn: function (req) {
-    var estado = req.estado;
-    if (estado !== 'aprobada' && estado !== 'pendiente') throw new AppError('Estado no válido');
+  /** El administrador reabre partes firmados: vuelven a "por firmar" y se borra la firma. */
+  reopenEntries: { admin: true, fn: function (req) {
     var ids = {};
     (req.ids || []).forEach(function (id) { ids[id] = true; });
     return withLock_(function () {
@@ -310,14 +361,17 @@ var ACTIONS = {
       if (last < 2) return { changed: 0 };
       var range = sh.getRange(2, 1, last - 1, cols.length);
       var values = range.getValues();
-      var iEstado = cols.indexOf('estado');
-      var iMod = cols.indexOf('modificado');
+      var i = function (c) { return cols.indexOf(c); };
       var now = new Date().toISOString();
       var changed = 0;
       values.forEach(function (r) {
-        if (ids[r[0]] && r[iEstado] !== 'facturada' && r[iEstado] !== estado) {
-          r[iEstado] = estado;
-          r[iMod] = now;
+        var estado = LEGACY_ESTADOS[r[i('estado')]] || r[i('estado')];
+        if (ids[r[0]] && estado === 'hecho') {
+          r[i('estado')] = 'por_firmar';
+          r[i('firma')] = '';
+          r[i('firmante')] = '';
+          r[i('firmadoEn')] = '';
+          r[i('modificado')] = now;
           changed++;
         }
       });
@@ -409,8 +463,6 @@ var ACTIONS = {
     if (!job) throw new AppError('Trabajo no encontrado');
     var info = {
       job: job,
-      lastPrice: lastPrice_(job),
-      lastTravel: lastTravel_(job),
       holded: !!holdedKey_() && !!(job.holdedContactId || job.holdedEstimateId),
       invoice: null
     };
@@ -493,7 +545,6 @@ var ACTIONS = {
         writeRow_('jobs', found.row, found.obj);
       }
     });
-    saveLastPrice_(job, req.precio, req.desplazamiento);
     return {
       invoiceId: invoiceId, numero: inv.document_number || '', created: created,
       lines: items.length, horas: sumHours_(entries), total: inv.total, warning: warning
@@ -506,7 +557,6 @@ var ACTIONS = {
     var job = req.trabajoId ? findById_('jobs', req.trabajoId) : null;
     var entries = billableEntries_(job, req.entryIds);
     withLock_(function () { markEntries_(entries.map(function (e) { return e.id; }), factura); });
-    if (job) saveLastPrice_(job, req.precio, req.desplazamiento);
     return { changed: entries.length };
   } }
 };
@@ -519,10 +569,10 @@ function billableEntries_(job, ids) {
   var wanted = {};
   (ids || []).forEach(function (id) { wanted[id] = true; });
   var list = readAll_('entries').map(cleanEntry_).filter(function (e) { return wanted[e.id]; });
-  if (!list.length) throw new AppError('No hay visitas seleccionadas');
+  if (!list.length) throw new AppError('No hay partes seleccionados');
   list.forEach(function (e) {
-    if (e.estado !== 'aprobada') throw new AppError('Solo se facturan visitas aprobadas (' + e.fecha + ', ' + e.trabajador + ')');
-    if (job && e.trabajoId !== job.id) throw new AppError('Hay visitas de otro trabajo en la selección');
+    if (e.estado !== 'hecho') throw new AppError('Solo se facturan partes firmados (' + e.fecha + ', ' + e.trabajador + ')');
+    if (job && e.trabajoId !== job.id) throw new AppError('Hay partes de otro trabajo en la selección');
   });
   return list.sort(function (a, b) { return (a.fecha + a.inicio).localeCompare(b.fecha + b.inicio); });
 }
@@ -536,55 +586,41 @@ function sumHours_(entries) {
   return Math.round(entries.reduce(function (s, e) { return s + Number(e.horas || 0); }, 0) * 100) / 100;
 }
 
-/** Líneas de factura a partir de las visitas. Exportado también como CSV desde la web con el mismo formato. */
+/** Líneas de factura de cada parte: horas, desplazamiento y materiales. La web muestra lo mismo (admin.js). */
 function invoiceItems_(entries, req) {
-  var precio = Number(req.precio);
-  var prices = req.precios || {};
   var taxes = req.iva ? [String(req.iva)] : ['s_iva_21'];
-  var priceOf = function (e) {
-    var p = prices[e.id] != null && prices[e.id] !== '' ? Number(prices[e.id]) : precio;
-    if (!(p >= 0)) throw new AppError('Falta el precio por hora');
-    return p;
-  };
-  var lines = req.agrupar ? groupedItems_(entries, priceOf, taxes) : entries.map(function (e) {
-    var desc = [e.descripcion, e.materiales ? 'Materiales: ' + e.materiales : '', e.direccion].filter(String).join('\n');
-    return {
-      name: (e.tipo || 'Mantenimiento') + ' ' + fmtDateEs_(e.fecha) + ' · ' + e.trabajador +
-        (e.inicio && e.fin ? ' (' + e.inicio + '-' + e.fin + ')' : ''),
-      type: 'service',
-      description: desc,
-      units: Number(e.horas),
-      price: priceOf(e),
-      taxes: taxes
-    };
-  });
-  var travel = Number(req.desplazamiento);
-  if (req.desplazamiento !== '' && req.desplazamiento != null && travel > 0) {
+  var lines = [];
+  entries.forEach(function (e) {
+    var ref = 'Parte Nº ' + e.numero + ' · ' + fmtDateEs_(e.fecha);
     lines.push({
-      name: 'Desplazamiento',
+      name: (e.tipo || 'Mantenimiento') + ' · ' + ref,
       type: 'service',
-      description: entries.map(function (e) { return fmtDateEs_(e.fecha); }).join(', '),
-      units: entries.length,
-      price: travel,
+      description: [e.descripcion, e.direccion, 'Técnico: ' + e.trabajador].filter(String).join('\n'),
+      units: Number(e.horas),
+      price: Number(e.precioHora) || PRECIO_HORA,
       taxes: taxes
     });
-  }
+    if (e.desplazamiento && DESPLAZAMIENTOS[e.desplazamiento]) {
+      lines.push({
+        name: 'Desplazamiento (' + DESPLAZAMIENTOS[e.desplazamiento].label.toLowerCase() + ') · ' + ref,
+        type: 'service',
+        units: 1,
+        price: Number(e.importeDesplazamiento) || DESPLAZAMIENTOS[e.desplazamiento].precio,
+        taxes: taxes
+      });
+    }
+    e.materialesLista.forEach(function (m) {
+      lines.push({
+        name: m.nombre + ' · ' + ref,
+        type: 'product',
+        description: m.sitio ? 'Comprado en ' + m.sitio : '',
+        units: 1,
+        price: m.precio,
+        taxes: taxes
+      });
+    });
+  });
   return lines;
-}
-
-function groupedItems_(entries, priceOf, taxes) {
-  var desde = fmtDateEs_(entries[0].fecha);
-  var hasta = fmtDateEs_(entries[entries.length - 1].fecha);
-  return [{
-    name: 'Horas de mantenimiento (' + entries.length + ' visitas, ' + (desde === hasta ? desde : desde + ' a ' + hasta) + ')',
-    type: 'service',
-    description: entries.map(function (e) {
-      return fmtDateEs_(e.fecha) + ' · ' + e.trabajador + ' · ' + e.horas + ' h' + (e.descripcion ? ' · ' + e.descripcion : '');
-    }).join('\n'),
-    units: sumHours_(entries),
-    price: priceOf(entries[0]),
-    taxes: taxes
-  }];
 }
 
 function getInvoice_(id) {
@@ -629,31 +665,39 @@ function markEntries_(ids, factura) {
   var iM = cols.indexOf('modificado');
   var now = new Date().toISOString();
   values.forEach(function (r) {
-    if (want[r[0]]) { r[iE] = 'facturada'; r[iF] = factura; r[iM] = now; }
+    if (want[r[0]]) { r[iE] = 'facturado'; r[iF] = factura; r[iM] = now; }
   });
   range.setNumberFormat('@').setValues(values);
 }
 
-function priceKey_(job) {
-  return 'PRICE_' + (job.holdedContactId || String(job.cliente || job.id).toLowerCase()).slice(0, 200);
+function round2_(n) {
+  return Math.round(Number(n) * 100) / 100;
 }
 
-function lastPrice_(job) {
-  var v = PropertiesService.getScriptProperties().getProperty(priceKey_(job));
-  return v === null ? null : Number(v);
-}
-
-function saveLastPrice_(job, precio, desplazamiento) {
+function nextNumero_() {
   var props = PropertiesService.getScriptProperties();
-  if (Number(precio) >= 0 && precio !== '' && precio != null) props.setProperty(priceKey_(job), String(Number(precio)));
-  if (Number(desplazamiento) >= 0 && desplazamiento !== '' && desplazamiento != null) {
-    props.setProperty('TRAVEL_' + priceKey_(job).slice(6), String(Number(desplazamiento)));
-  }
+  var n = Number(props.getProperty('NEXT_NUMERO') || 1);
+  props.setProperty('NEXT_NUMERO', String(n + 1));
+  return ('0000' + n).slice(-4);
 }
 
-function lastTravel_(job) {
-  var v = PropertiesService.getScriptProperties().getProperty('TRAVEL_' + priceKey_(job).slice(6));
-  return v === null ? null : Number(v);
+/** Materiales: [{nombre, sitio, precio}]. Acepta el texto libre de versiones anteriores. */
+function parseMaterials_(v) {
+  var list = v;
+  if (typeof v === 'string') {
+    try { list = v ? JSON.parse(v) : []; } catch (err) { list = [{ nombre: v, sitio: '', precio: 0 }]; }
+  }
+  if (!Array.isArray(list)) list = [];
+  return list
+    .map(function (m) {
+      return {
+        nombre: String((m && m.nombre) || '').trim().slice(0, 200),
+        sitio: String((m && m.sitio) || '').trim().slice(0, 200),
+        precio: round2_(Number(String((m && m.precio) || 0).replace(',', '.')) || 0)
+      };
+    })
+    .filter(function (m) { return m.nombre || m.precio; })
+    .slice(0, 50);
 }
 
 /* ------------------------------------------------------------------ */
@@ -759,7 +803,12 @@ function spreadsheet_() {
 
 var headersChecked_ = {};
 function sheet_(key) {
-  var sh = spreadsheet_().getSheetByName(SHEETS[key].name);
+  var ss = spreadsheet_();
+  var sh = ss.getSheetByName(SHEETS[key].name);
+  if (!sh && SHEETS[key].oldName) {
+    sh = ss.getSheetByName(SHEETS[key].oldName);
+    if (sh) sh.setName(SHEETS[key].name);
+  }
   if (!headersChecked_[key]) {
     // Añade las columnas nuevas al final si la hoja se creó con una versión anterior.
     var cols = SHEETS[key].cols;
@@ -837,11 +886,26 @@ function activeJobs_() {
     });
 }
 
-function cleanEntry_(e) {
+function cleanEntry_(e, withFirma) {
   var out = {};
-  SHEETS.entries.cols.forEach(function (c) { out[c] = e[c]; });
+  SHEETS.entries.cols.forEach(function (c) { out[c] = e[c] === undefined ? '' : e[c]; });
   out.fecha = dateStr_(e.fecha);
   out.horas = Number(e.horas);
+  out.estado = LEGACY_ESTADOS[e.estado] || e.estado;
+  out.materialesLista = parseMaterials_(e.materiales);
+  ['precioHora', 'importeHoras', 'importeDesplazamiento', 'importeMateriales', 'total'].forEach(function (k) {
+    out[k] = out[k] === '' ? null : Number(out[k]);
+  });
+  if (out.precioHora == null) {
+    // Partes antiguos sin importes: se calculan con las tarifas actuales.
+    out.precioHora = PRECIO_HORA;
+    out.importeHoras = round2_(out.horas * PRECIO_HORA);
+    out.importeDesplazamiento = out.desplazamiento && DESPLAZAMIENTOS[out.desplazamiento] ? DESPLAZAMIENTOS[out.desplazamiento].precio : 0;
+    out.importeMateriales = round2_(out.materialesLista.reduce(function (s, m) { return s + m.precio; }, 0));
+    out.total = round2_(out.importeHoras + out.importeDesplazamiento + out.importeMateriales);
+  }
+  out.firmado = !!e.firma;
+  if (!withFirma) delete out.firma;
   return out;
 }
 

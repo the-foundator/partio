@@ -1,11 +1,7 @@
-import {
-  call, store, login, logout, fetchWorkers, fetchConfig, queueEntry, flushQueue,
-  fetchMyEntries, deleteEntry
-} from './api.js';
-import { viewReview, viewSummary, viewJobs, viewBilling, renderAdminSettings } from './admin.js';
-import {
-  esc, today, uuid, fmtHours, fmtDate, toast, weekStart, entryCache
-} from './ui.js';
+import { call, store, login, logout, fetchWorkers, fetchConfig, flushQueue } from './api.js';
+import { viewAllParts, viewSummary, viewJobs, viewBilling, renderAdminSettings } from './admin.js';
+import { viewPartForm, viewPart, viewMyParts, onSynced } from './parte.js';
+import { esc, toast } from './ui.js';
 
 const $view = document.getElementById('view');
 const $tabs = document.getElementById('tabs');
@@ -15,25 +11,26 @@ const $sync = document.getElementById('sync-status');
 function updateSyncBadge() {
   const n = store.queue().length;
   $sync.hidden = n === 0;
-  $sync.textContent = n === 1 ? '1 visita sin enviar' : `${n} visitas sin enviar`;
+  $sync.textContent = n === 1 ? '1 parte sin enviar' : `${n} partes sin enviar`;
 }
 
 async function sync({ quiet = true } = {}) {
   if (!store.session() || store.queue().length === 0) return updateSyncBadge();
   const r = await flushQueue();
   updateSyncBadge();
-  if (r.sent && !quiet) toast(r.sent === 1 ? 'Visita enviada' : `${r.sent} visitas enviadas`, 'ok');
-  if (r.failed.length) toast('Hay visitas con errores: revísalas en "Mis horas"', 'error');
+  if (r.sent && !quiet) toast(r.sent === 1 ? 'Parte enviado' : `${r.sent} partes enviados`, 'ok');
+  if (r.failed.length) toast('Hay partes con errores: revísalos en "Mis partes"', 'error');
   if (!store.session()) route();
 }
 
 // ---------------------------------------------------------------- rutas
 
 const routes = {
-  login: viewLogin, nueva: viewEntryForm, editar: viewEntryForm, horas: viewMyEntries, ajustes: viewSettings,
-  revision: viewReview, resumen: viewSummary, trabajos: viewJobs, facturacion: viewBilling
+  login: viewLogin, nuevo: () => viewPartForm(), editar: viewPartForm, parte: viewPart, partes: viewMyParts,
+  ajustes: viewSettings, todos: viewAllParts, resumen: viewSummary, trabajos: viewJobs, facturacion: viewBilling
 };
-const ADMIN_ROUTES = ['revision', 'resumen', 'trabajos', 'facturacion'];
+const ADMIN_ROUTES = ['todos', 'resumen', 'trabajos', 'facturacion'];
+const TAB_OF = { editar: 'nuevo', parte: 'partes' };
 
 function route() {
   const session = store.session();
@@ -47,9 +44,9 @@ function route() {
   $tabs.hidden = false;
   $tabs.querySelectorAll('[data-admin]').forEach((a) => { a.hidden = !isAdmin; });
   $user.textContent = session.user.nombre;
-  let key = routes[name] && name !== 'login' ? name : 'nueva';
-  if (ADMIN_ROUTES.includes(key) && !isAdmin) key = 'nueva';
-  $tabs.querySelectorAll('a').forEach((a) => a.classList.toggle('active', a.dataset.tab === key));
+  let key = routes[name] && name !== 'login' ? name : 'nuevo';
+  if (ADMIN_ROUTES.includes(key) && !isAdmin) key = 'nuevo';
+  $tabs.querySelectorAll('a').forEach((a) => a.classList.toggle('active', a.dataset.tab === (TAB_OF[key] || key)));
   routes[key](arg);
 }
 
@@ -93,7 +90,7 @@ async function viewLogin() {
       try {
         await login(workerId, $pin.value);
         localStorage.setItem('partio.lastWorker', workerId);
-        navigate('#/nueva');
+        navigate('#/nuevo');
         fetchConfig().catch(() => {});
         sync();
       } catch (err) {
@@ -111,235 +108,6 @@ async function viewLogin() {
   } catch (err) {
     if (!workers.length) render(err.message);
   }
-}
-
-// ---------------------------------------------------------------- nueva / editar visita
-
-function findEntry(id) {
-  return store.queue().find((e) => e.id === id) || entryCache.get(id) || store.entries().find((e) => e.id === id);
-}
-
-async function viewEntryForm(editId) {
-  const editing = editId ? findEntry(editId) : null;
-  if (editId && !editing) { location.hash = '#/horas'; return; }
-  const isAdmin = store.session().user.rol === 'admin';
-  if (editing && (editing.estado === 'facturada' || (editing.estado === 'aprobada' && !isAdmin))) {
-    toast(editing.estado === 'facturada' ? 'Esta visita ya está facturada' : 'Esta visita ya está aprobada', 'error');
-    history.back();
-    return;
-  }
-  const cfg = store.config();
-  const e = editing || { id: uuid(), fecha: today(), inicio: '', fin: '', tipo: 'Mantenimiento', trabajoId: '' };
-  const otherClient = editing && !editing.trabajoId;
-
-  $view.innerHTML = `
-    <form class="card" id="entry-form" novalidate>
-      <h1>${editing ? 'Editar visita' : 'Nueva visita'}</h1>
-      ${editing && editing.trabajador && editing.trabajadorId !== store.session().user.id ? `<p class="muted">Visita de <strong>${esc(editing.trabajador)}</strong>${editing.estado === 'aprobada' ? ' · ya aprobada' : ''}</p>` : ''}
-      <div class="grid">
-        <label class="span2">Cliente
-          <select name="trabajoId">
-            <option value="">— Elige un cliente —</option>
-            ${cfg.jobs.map((j) => {
-              const dup = cfg.jobs.filter((x) => x.cliente === j.cliente).length > 1;
-              const label = (j.cliente || j.nombre) + (dup ? ` (${j.presupuesto || j.nombre})` : '');
-              return `<option value="${esc(j.id)}">${esc(label)}</option>`;
-            }).join('')}
-            <option value="__otro">Otro cliente (escribir)</option>
-          </select>
-        </label>
-        <label class="span2" id="cliente-wrap" hidden>Nombre del cliente
-          <input name="cliente" autocomplete="off">
-        </label>
-        <label class="span2">Ubicación
-          <span class="row"><input name="direccion" autocomplete="off"><button type="button" class="small" id="gps">📍 Mi ubicación</button></span>
-          <small id="gps-status" class="muted"></small>
-        </label>
-        <label>Fecha <input type="date" name="fecha" required></label>
-        <label>Horas trabajadas <input type="number" name="horas" min="0.25" max="24" step="0.25" inputmode="decimal" required></label>
-        <label class="span2">Tipo de trabajo
-          <select name="tipo">${cfg.workTypes.map((t) => `<option>${esc(t)}</option>`).join('')}</select>
-        </label>
-        <label class="span2">Trabajo realizado
-          <textarea name="descripcion" rows="3" placeholder="Qué se ha hecho"></textarea>
-        </label>
-        <label class="span2">Materiales usados
-          <textarea name="materiales" rows="2" placeholder="Ej.: 2 m tubo cobre 1/4, gas R32 0,5 kg"></textarea>
-        </label>
-        <label class="span2">Notas
-          <textarea name="notas" rows="2"></textarea>
-        </label>
-      </div>
-      <p class="error" id="form-error" hidden></p>
-      <div class="actions">
-        ${editing ? '<button type="button" id="cancel">Cancelar</button>' : ''}
-        ${editing && editing.estado !== 'aprobada' ? '<button type="button" class="danger" id="delete">Borrar</button>' : ''}
-        <button type="submit" class="primary big">Guardar visita</button>
-      </div>
-    </form>`;
-
-  const f = $view.querySelector('#entry-form');
-  const fields = f.elements;
-  const $clienteWrap = f.querySelector('#cliente-wrap');
-  fields.trabajoId.value = otherClient ? '__otro' : (e.trabajoId || '');
-  for (const k of ['cliente', 'fecha', 'horas', 'tipo', 'direccion', 'descripcion', 'materiales', 'notas']) {
-    if (e[k] != null && e[k] !== '') fields[k].value = e[k];
-  }
-  let autoAddr = false;
-  let coords = editing && editing.lat != null && editing.lat !== '' ? { lat: editing.lat, lng: editing.lng } : null;
-
-  const onJob = () => {
-    const isOther = fields.trabajoId.value === '__otro';
-    $clienteWrap.hidden = !isOther;
-    const job = cfg.jobs.find((j) => j.id === fields.trabajoId.value);
-    // La dirección del trabajo tiene prioridad sobre la que adivina el GPS.
-    if (job && job.direccion && (!fields.direccion.value || autoAddr)) {
-      fields.direccion.value = job.direccion;
-      autoAddr = false;
-    }
-  };
-  fields.trabajoId.onchange = onJob;
-  onJob();
-
-  const $gpsStatus = f.querySelector('#gps-status');
-  const locate = () => {
-    if (!navigator.geolocation) { $gpsStatus.textContent = 'Este dispositivo no tiene GPS'; return; }
-    $gpsStatus.textContent = 'Buscando ubicación…';
-    navigator.geolocation.getCurrentPosition(async (pos) => {
-      coords = { lat: +pos.coords.latitude.toFixed(6), lng: +pos.coords.longitude.toFixed(6) };
-      $gpsStatus.textContent = `Ubicación guardada (±${Math.round(pos.coords.accuracy)} m)`;
-      const addr = await reverseGeocode(coords).catch(() => '');
-      if (!fields.direccion.value) {
-        fields.direccion.value = addr || `${coords.lat}, ${coords.lng}`;
-        autoAddr = true;
-      }
-    }, (err) => {
-      $gpsStatus.textContent = err.code === 1 ? 'Permiso de ubicación denegado' : 'No se pudo obtener la ubicación';
-    }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
-  };
-  f.querySelector('#gps').onclick = () => { fields.direccion.value = ''; locate(); };
-  if (!editing) locate();
-
-  if (editing) f.querySelector('#cancel').onclick = () => history.back();
-  if (editing && f.querySelector('#delete')) {
-    f.querySelector('#delete').onclick = async () => {
-      if (!confirm('¿Borrar esta visita?')) return;
-      try {
-        await deleteEntry(e.id);
-        entryCache.delete(e.id);
-        toast('Visita borrada');
-        history.back();
-      } catch (err) { toast(err.message, 'error'); }
-    };
-  }
-
-  f.onsubmit = async (ev) => {
-    ev.preventDefault();
-    const $err = f.querySelector('#form-error');
-    const jobId = fields.trabajoId.value;
-    const horas = Number(String(fields.horas.value).replace(',', '.'));
-    const problems = [];
-    if (!jobId) problems.push('elige el cliente');
-    if (jobId === '__otro' && !fields.cliente.value.trim()) problems.push('escribe el cliente');
-    if (!fields.fecha.value) problems.push('pon la fecha');
-    if (!(horas > 0 && horas <= 24)) problems.push('pon las horas trabajadas');
-    if (problems.length) {
-      $err.textContent = 'Falta: ' + problems.join(', ') + '.';
-      $err.hidden = false;
-      return;
-    }
-    const entry = {
-      id: e.id,
-      trabajoId: jobId === '__otro' ? '' : jobId,
-      cliente: jobId === '__otro' ? fields.cliente.value.trim() : '',
-      fecha: fields.fecha.value,
-      inicio: editing ? editing.inicio || '' : '',
-      fin: editing ? editing.fin || '' : '',
-      horas,
-      tipo: fields.tipo.value,
-      direccion: fields.direccion.value.trim(),
-      lat: coords ? coords.lat : null,
-      lng: coords ? coords.lng : null,
-      descripcion: fields.descripcion.value.trim(),
-      materiales: fields.materiales.value.trim(),
-      notas: fields.notas.value.trim()
-    };
-    queueEntry(entry);
-    updateSyncBadge();
-    f.querySelector('[type=submit]').disabled = true;
-    await sync();
-    const pending = store.queue().find((q) => q.id === entry.id);
-    if (!pending) toast('Visita guardada', 'ok');
-    else if (pending._error) toast(pending._error, 'error');
-    else toast('Guardada en la tablet. Se enviará al volver la conexión.');
-    if (editing) history.back();
-    else location.hash = '#/horas';
-  };
-}
-
-async function reverseGeocode({ lat, lng }) {
-  const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&accept-language=es&zoom=18`;
-  const r = await fetch(url);
-  if (!r.ok) return '';
-  const d = await r.json();
-  const a = d.address || {};
-  const street = [a.road, a.house_number].filter(Boolean).join(' ');
-  const town = a.city || a.town || a.village || a.municipality || '';
-  return [street, a.postcode, town].filter(Boolean).join(', ') || d.display_name || '';
-}
-
-// ---------------------------------------------------------------- mis horas
-
-async function viewMyEntries() {
-  const since = (() => { const d = new Date(); d.setDate(d.getDate() - 45); return d.toLocaleDateString('sv-SE'); })();
-  const render = (loading) => {
-    const queued = store.queue();
-    const queuedIds = new Set(queued.map((q) => q.id));
-    const list = [
-      ...queued.map((q) => ({ ...q, _local: true })),
-      ...store.entries().filter((e) => !queuedIds.has(e.id))
-    ].sort((a, b) => (b.fecha + (b.inicio || '')).localeCompare(a.fecha + (a.inicio || '')));
-    list.forEach((e) => entryCache.set(e.id, e));
-    const ws = weekStart();
-    const weekTotal = list.filter((e) => e.fecha >= ws).reduce((s, e) => s + Number(e.horas || 0), 0);
-    const statusLabel = (e) => e._error ? `<span class="tag error">Error: ${esc(e._error)}</span>`
-      : e._local ? '<span class="tag warn">Sin enviar</span>'
-      : e.estado === 'aprobada' ? '<span class="tag ok">Aprobada</span>'
-      : e.estado === 'facturada' ? '<span class="tag ok">Facturada</span>'
-      : '<span class="tag">Pendiente</span>';
-    const jobName = (e) => {
-      const j = store.config().jobs.find((x) => x.id === e.trabajoId) || {};
-      return e.cliente || j.cliente || e.trabajo || j.nombre || '';
-    };
-
-    $view.innerHTML = `
-      <section class="card">
-        <div class="row between">
-          <h1>Mis horas</h1>
-          <strong class="total">Esta semana: ${fmtHours(weekTotal)}</strong>
-        </div>
-        ${loading ? '<p class="muted">Actualizando…</p>' : ''}
-        ${list.length ? '' : '<p class="muted">Aún no hay visitas registradas.</p>'}
-        <ul class="entries">
-          ${list.map((e) => `
-            <li>
-              <a href="#/editar/${encodeURIComponent(e.id)}" class="${e.estado && e.estado !== 'pendiente' ? 'locked' : ''}">
-                <div class="row between">
-                  <strong>${esc(fmtDate(e.fecha))} · ${fmtHours(e.horas)}</strong>
-                  ${statusLabel(e)}
-                </div>
-                <div>${esc(jobName(e))}${e.tipo ? ` <span class="muted">(${esc(e.tipo)})</span>` : ''}</div>
-                <div class="muted">${esc(e.direccion || '')}</div>
-                ${e.descripcion ? `<div class="muted clip">${esc(e.descripcion)}</div>` : ''}
-              </a>
-            </li>`).join('')}
-        </ul>
-      </section>`;
-  };
-  render(true);
-  await sync();
-  try { await fetchMyEntries(since); } catch (err) { if (err.code !== 'offline') toast(err.message, 'error'); }
-  if (location.hash.startsWith('#/horas')) render(false);
 }
 
 // ---------------------------------------------------------------- ajustes
@@ -390,6 +158,7 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }
 updateSyncBadge();
+onSynced(updateSyncBadge);
 route();
 if (store.session()) {
   fetchConfig().catch(() => {});

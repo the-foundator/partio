@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const { createBackend } = require('./gas-mock');
+const { FIRMA } = require('./helpers');
 
 function fakeHolded() {
   const invoices = {};
@@ -40,100 +41,76 @@ function setup() {
   const admin = post({ action: 'login', workerId: id, pin: '1234' }).data;
   post({ action: 'setHoldedKey', token: admin.token, key: 'k' });
   const job = post({ action: 'jobFromEstimate', token: admin.token, estimateId: 'est1' }).data;
-  const add = (eid, fecha, horas, estado = 'aprobada') => {
-    post({ action: 'saveEntry', token: admin.token, entry: { id: eid, trabajoId: job.id, fecha, inicio: '09:00', fin: '11:00', horas, tipo: 'Mantenimiento', descripcion: 'Filtros', materiales: 'Gas R32' } });
-    if (estado === 'aprobada') post({ action: 'setEntriesStatus', token: admin.token, ids: [eid], estado });
+  const add = (eid, fecha, horas, estado = 'hecho', extra = {}) => {
+    const r = post({ action: 'saveEntry', token: admin.token, entry: { id: eid, trabajoId: job.id, fecha, horas, tipo: 'Mantenimiento', descripcion: 'Filtros', estado, firma: estado === 'hecho' ? FIRMA : '', ...extra } });
+    assert.ok(r.ok, r.error);
+    return r.data;
   };
   return { ...b, h, admin, job, add };
 }
 
-test('añade las horas a la factura creada desde el presupuesto', () => {
+test('añade los partes firmados a la factura creada desde el presupuesto', () => {
   const { post, h, admin, job, add } = setup();
-  add('a', '2026-12-10', 2);
+  const pa = add('a', '2026-12-10', 2, 'hecho', { desplazamiento: 'mas50', materiales: [{ nombre: 'Gas R32', sitio: 'Escoda', precio: 45 }] });
   add('b', '2026-12-12', 1.5);
-  add('p', '2026-12-13', 1, 'pendiente');
+  add('p', '2026-12-13', 1, 'por_firmar');
 
-  assert.strictEqual(post({ action: 'billToHolded', token: admin.token, trabajoId: job.id, entryIds: ['a', 'p'], precio: 40 }).ok, false, 'pendiente no se factura');
-  assert.strictEqual(post({ action: 'billToHolded', token: admin.token, trabajoId: job.id, entryIds: ['a'] }).ok, false, 'sin precio');
+  assert.match(post({ action: 'billToHolded', token: admin.token, trabajoId: job.id, entryIds: ['a', 'p'] }).error, /firmados/);
 
-  const r = post({ action: 'billToHolded', token: admin.token, trabajoId: job.id, entryIds: ['b', 'a'], precio: 40, precios: { b: 45 } });
+  const r = post({ action: 'billToHolded', token: admin.token, trabajoId: job.id, entryIds: ['b', 'a'] });
   assert.ok(r.ok, r.error);
   assert.strictEqual(r.data.created, true);
   assert.strictEqual(r.data.warning, '');
   const inv = h.invoices[r.data.invoiceId];
-  assert.strictEqual(inv.lines.length, 3, 'línea del presupuesto + 2 visitas');
   assert.deepStrictEqual(inv.lines[0], { name: 'Revisión anual equipos', units: 1, price: 300, discount: 0, taxes: ['s_iva_21'] });
-  assert.strictEqual(inv.lines[1].units, 2);
-  assert.strictEqual(inv.lines[1].price, 40);
-  assert.match(inv.lines[1].name, /^Mantenimiento 10\/12\/2026 · Administrador \(09:00-11:00\)$/);
-  assert.match(inv.lines[1].description, /Materiales: Gas R32/);
-  assert.strictEqual(inv.lines[2].price, 45);
+  const names = inv.lines.slice(1).map((l) => [l.name, l.units, l.price]);
+  assert.deepStrictEqual(names, [
+    [`Mantenimiento · Parte Nº ${pa.numero} · 10/12/2026`, 2, 40],
+    [`Desplazamiento (más de 50 km) · Parte Nº ${pa.numero} · 10/12/2026`, 1, 30],
+    [`Gas R32 · Parte Nº ${pa.numero} · 10/12/2026`, 1, 45],
+    ['Mantenimiento · Parte Nº 0002 · 12/12/2026', 1.5, 40]
+  ]);
+  assert.strictEqual(inv.lines[3].description, 'Comprado en Escoda');
   assert.strictEqual(inv.contact_id, 'c1');
   assert.strictEqual(inv.date, '2026-12-20');
 
-  // Las visitas quedan facturadas y no se pueden volver a facturar
-  const billed = post({ action: 'listEntries', token: admin.token, filter: { estado: 'facturada' } }).data;
+  const billed = post({ action: 'listEntries', token: admin.token, filter: { estado: 'facturado' } }).data;
   assert.deepStrictEqual(billed.map((e) => e.id).sort(), ['a', 'b']);
-  assert.strictEqual(post({ action: 'billToHolded', token: admin.token, trabajoId: job.id, entryIds: ['a'], precio: 40 }).ok, false);
+  assert.strictEqual(post({ action: 'billToHolded', token: admin.token, trabajoId: job.id, entryIds: ['a'] }).ok, false);
+  assert.match(post({ action: 'saveEntry', token: admin.token, entry: { id: 'a', fecha: '2026-12-10', horas: 1 } }).error, /facturado/);
 
-  // Segunda tanda: va a la misma factura, sin convertir otra vez
+  // Segunda tanda: misma factura, sin convertir otra vez
   add('c', '2026-12-15', 3);
   const info = post({ action: 'billingInfo', token: admin.token, trabajoId: job.id }).data;
-  assert.strictEqual(info.lastPrice, 40);
   assert.strictEqual(info.invoice.id, r.data.invoiceId);
-  const r2 = post({ action: 'billToHolded', token: admin.token, trabajoId: job.id, entryIds: ['c'], precio: 40, agrupar: true });
+  const r2 = post({ action: 'billToHolded', token: admin.token, trabajoId: job.id, entryIds: ['c'] });
   assert.strictEqual(r2.data.invoiceId, r.data.invoiceId);
   assert.strictEqual(h.calls.filter((c) => c.includes('convert')).length, 1);
-  assert.strictEqual(h.invoices[r.data.invoiceId].lines.length, 4);
-  assert.match(h.invoices[r.data.invoiceId].lines[3].name, /Horas de mantenimiento \(1 visitas, 15\/12\/2026\)/);
+  assert.strictEqual(h.invoices[r.data.invoiceId].lines.length, 6);
 
-  // Si la factura ya está aprobada, se niega y ofrece una nueva
+  // Factura ya aprobada: se niega y ofrece una nueva
   h.invoices[r.data.invoiceId].draft = false;
   add('d', '2026-12-16', 1);
-  const r3 = post({ action: 'billToHolded', token: admin.token, trabajoId: job.id, entryIds: ['d'], precio: 40 });
-  assert.strictEqual(r3.code, 'invoice_approved');
-  const r4 = post({ action: 'billToHolded', token: admin.token, trabajoId: job.id, entryIds: ['d'], precio: 40, target: 'new' });
+  assert.strictEqual(post({ action: 'billToHolded', token: admin.token, trabajoId: job.id, entryIds: ['d'] }).code, 'invoice_approved');
+  const r4 = post({ action: 'billToHolded', token: admin.token, trabajoId: job.id, entryIds: ['d'], target: 'new' });
   assert.ok(r4.ok, r4.error);
   assert.notStrictEqual(r4.data.invoiceId, r.data.invoiceId);
   assert.strictEqual(h.invoices[r4.data.invoiceId].lines.length, 1);
-  assert.strictEqual(h.invoices[r4.data.invoiceId].contact_id, 'c1');
 });
 
 test('marcar como facturadas a mano (exportación)', () => {
   const { post, admin, job, add } = setup();
   add('a', '2026-12-10', 2);
   assert.strictEqual(post({ action: 'markBilled', token: admin.token, trabajoId: job.id, entryIds: ['a'] }).ok, false);
-  assert.strictEqual(post({ action: 'markBilled', token: admin.token, trabajoId: job.id, entryIds: ['a'], factura: 'F260031', precio: 38 }).data.changed, 1);
-  const e = post({ action: 'listEntries', token: admin.token, filter: { estado: 'facturada' } }).data[0];
+  assert.strictEqual(post({ action: 'markBilled', token: admin.token, trabajoId: job.id, entryIds: ['a'], factura: 'F260031' }).data.changed, 1);
+  const e = post({ action: 'listEntries', token: admin.token, filter: { estado: 'facturado' } }).data[0];
   assert.strictEqual(e.facturaHolded, 'F260031');
-  assert.strictEqual(post({ action: 'billingInfo', token: admin.token, trabajoId: job.id }).data.lastPrice, 38);
 });
 
 test('trabajo sin Holded no se puede enviar', () => {
   const { post, admin } = setup();
   const j = post({ action: 'saveJob', token: admin.token, job: { nombre: 'Manual', cliente: 'Casa' } }).data;
-  post({ action: 'saveEntry', token: admin.token, entry: { id: 'z', trabajoId: j.id, fecha: '2026-12-10', horas: 1 } });
-  post({ action: 'setEntriesStatus', token: admin.token, ids: ['z'], estado: 'aprobada' });
-  assert.match(post({ action: 'billToHolded', token: admin.token, trabajoId: j.id, entryIds: ['z'], precio: 30 }).error, /Exportar/);
+  post({ action: 'saveEntry', token: admin.token, entry: { id: 'z', trabajoId: j.id, fecha: '2026-12-10', horas: 1, estado: 'hecho', firma: FIRMA } });
+  assert.match(post({ action: 'billToHolded', token: admin.token, trabajoId: j.id, entryIds: ['z'] }).error, /Exportar/);
   assert.strictEqual(post({ action: 'billingInfo', token: admin.token, trabajoId: j.id }).data.holded, false);
-});
-
-test('desplazamiento: línea al final con precio editable', () => {
-  const { post, h, admin, job, add } = setup();
-  add('a', '2026-12-10', 2);
-  add('b', '2026-12-12', 1);
-  const r = post({ action: 'billToHolded', token: admin.token, trabajoId: job.id, entryIds: ['a', 'b'], precio: 40, desplazamiento: 25 });
-  assert.ok(r.ok, r.error);
-  const lines = h.invoices[r.data.invoiceId].lines;
-  const last = lines[lines.length - 1];
-  assert.strictEqual(lines.length, 4);
-  assert.strictEqual(last.name, 'Desplazamiento');
-  assert.strictEqual(last.units, 2);
-  assert.strictEqual(last.price, 25);
-  assert.strictEqual(last.description, '10/12/2026, 12/12/2026');
-  assert.strictEqual(post({ action: 'billingInfo', token: admin.token, trabajoId: job.id }).data.lastTravel, 25);
-  // 0 = sin línea de desplazamiento
-  add('c', '2026-12-13', 1);
-  const r2 = post({ action: 'billToHolded', token: admin.token, trabajoId: job.id, entryIds: ['c'], precio: 40, desplazamiento: 0 });
-  assert.strictEqual(h.invoices[r2.data.invoiceId].lines.length, 5);
 });

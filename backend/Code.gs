@@ -477,7 +477,8 @@ var ACTIONS = {
     return info;
   } },
 
-  billToHolded: { admin: true, fn: function (req) {
+  // Todo dentro del bloqueo: dos envíos seguidos no pueden añadir las mismas líneas dos veces a Holded.
+  billToHolded: { admin: true, fn: function (req) { return withLock_(function () {
     var job = findById_('jobs', req.trabajoId);
     if (!job) throw new AppError('Trabajo no encontrado');
     if (!job.holdedContactId && !job.holdedEstimateId) {
@@ -536,20 +537,18 @@ var ACTIONS = {
     }
 
     var label = inv.document_number || ('Borrador ' + String(invoiceId).slice(-6));
-    withLock_(function () {
-      markEntries_(entries.map(function (e) { return e.id; }), label);
-      var found = findRow_('jobs', job.id);
-      if (found && target === 'auto') {
-        found.obj.holdedInvoiceId = invoiceId;
-        found.obj.factura = label;
-        writeRow_('jobs', found.row, found.obj);
-      }
-    });
+    markEntries_(entries.map(function (e) { return e.id; }), label);
+    var found = findRow_('jobs', job.id);
+    if (found && target === 'auto') {
+      found.obj.holdedInvoiceId = invoiceId;
+      found.obj.factura = label;
+      writeRow_('jobs', found.row, found.obj);
+    }
     return {
       invoiceId: invoiceId, numero: inv.document_number || '', created: created,
       lines: items.length, horas: sumHours_(entries), total: inv.total, warning: warning
     };
-  } },
+  }); } },
 
   markBilled: { admin: true, fn: function (req) {
     var factura = String(req.factura || '').trim();

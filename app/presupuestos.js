@@ -2,6 +2,7 @@
 import { call } from './api.js';
 import { esc, today, uuid, fmtDate, fmtHours, toast, eur, num2, entryCache, ESTADO_TAG } from './ui.js';
 import { EMPRESA } from './empresa.js';
+import { downloadSheetPdf, pdfName } from './pdf.js';
 
 const $view = () => document.getElementById('view');
 const isCurrent = (route) => location.hash.startsWith('#/' + route);
@@ -294,12 +295,21 @@ export async function viewPrint(kind, arg) {
   $v.innerHTML = `
     <div class="page-head noprint">
       <button type="button" class="small" id="back">‹ Volver</button>
-      <button type="button" class="primary small" id="print">Imprimir o guardar PDF</button>
+      <span class="grow"></span>
+      <button type="button" class="small" id="print">Imprimir</button>
+      <button type="button" class="primary small" id="dl">Descargar PDF</button>
     </div>
-    <p class="muted small noprint">En el cuadro de impresión elige «Guardar como PDF». Tamaño A4, sin encabezados.</p>
     ${budgetSheet(b)}`;
   $v.querySelector('#back').onclick = () => { document.title = 'Partio'; history.back(); };
   $v.querySelector('#print').onclick = () => window.print();
+  $v.querySelector('#dl').onclick = async (ev) => {
+    const btn = ev.currentTarget;
+    btn.disabled = true;
+    btn.textContent = 'Generando…';
+    try { await downloadSheetPdf($v.querySelector('.sheet'), pdfName('Presupuesto', b.ref, b.cliente)); } catch (err) { toast(err.message, 'error'); }
+    btn.disabled = false;
+    btn.textContent = 'Descargar PDF';
+  };
   window.addEventListener('hashchange', () => { document.title = 'Partio'; }, { once: true });
 }
 

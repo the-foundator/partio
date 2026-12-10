@@ -1,6 +1,7 @@
 import { call, store, login, logout, fetchWorkers, fetchConfig, flushQueue } from './api.js';
 import { viewAllParts, viewSummary, viewJobs, viewBilling, renderAdminSettings } from './admin.js';
 import { viewBudgets, viewBudget, viewPrint } from './presupuestos.js';
+import { viewInvoices, viewInvoice, viewInvoicePrint } from './facturas.js';
 import { viewMyJobs, viewPlan, viewAssign, viewClients, viewClient } from './oficina.js';
 import { viewPartForm, viewPart, viewMyParts, onSynced } from './parte.js';
 import { esc, toast } from './ui.js';
@@ -36,10 +37,10 @@ async function sync({ quiet = true } = {}) {
 const routes = {
   login: viewLogin, nuevo: () => viewPartForm(), editar: viewPartForm, parte: viewPart, partes: viewMyParts,
   ajustes: viewSettings, todos: viewAllParts, resumen: viewSummary, trabajos: viewJobs, facturacion: viewBilling,
-  hoy: viewMyJobs, presupuestos: viewBudgets, presupuesto: viewBudget, imprimir: viewPrint, planificar: viewPlan, asignar: viewAssign, clientes: viewClients, cliente: viewClient
+  hoy: viewMyJobs, presupuestos: viewBudgets, presupuesto: viewBudget, imprimir: (kind, a2, a3) => (kind === 'factura' ? viewInvoicePrint(decodeURIComponent(a2 || '')) : viewPrint(kind, a2, a3)), facturas: viewInvoices, factura: viewInvoice, planificar: viewPlan, asignar: viewAssign, clientes: viewClients, cliente: viewClient
 };
-const ADMIN_ROUTES = ['todos', 'resumen', 'trabajos', 'facturacion', 'planificar', 'asignar', 'clientes', 'cliente', 'presupuestos', 'presupuesto', 'imprimir'];
-const TAB_OF = { editar: 'nuevo', parte: 'partes', asignar: 'planificar', cliente: 'clientes', presupuesto: 'presupuestos', imprimir: 'presupuestos' };
+const ADMIN_ROUTES = ['todos', 'resumen', 'trabajos', 'facturacion', 'planificar', 'asignar', 'clientes', 'cliente', 'presupuestos', 'presupuesto', 'imprimir', 'facturas', 'factura'];
+const TAB_OF = { editar: 'nuevo', parte: 'partes', asignar: 'planificar', cliente: 'clientes', presupuesto: 'presupuestos', imprimir: 'presupuestos', factura: 'facturas' };
 
 function route() {
   const session = store.session();

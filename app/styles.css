@@ -69,10 +69,12 @@ h2 { font-size: 13px; font-weight: 700; letter-spacing: .06em; text-transform: u
 .r .sub2 { display: block; font-size: 15px; color: var(--text-2); }
 .r > input.grow-in { flex: 1; border: 0; padding: 0; min-height: calc(var(--row) - 2px); }
 .r > input.grow-in:focus { box-shadow: none; }
-button.rowbtn { display: flex; align-items: center; width: 100%; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: transparent; justify-content: flex-start; font-weight: 400; color: var(--accent); }
+button.rowbtn, a.rowbtn { display: flex; min-height: var(--row); padding: 0 var(--s2); text-decoration: none; box-sizing: border-box; align-items: center; width: 100%; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: transparent; justify-content: flex-start; font-weight: 400; color: var(--accent); }
 .g > button.rowbtn:first-child { border-top: 0; }
 button.rowbtn.danger { color: var(--err); border-color: var(--line); border-width: 1px 0 0; }
 .g > button.rowbtn.danger:first-child { border-top: 0; }
+.link-like { margin-left: auto; color: var(--accent); white-space: nowrap; }
+.error-text { color: var(--err); }
 button.link { border: 0; background: none; padding: 0 0 0 var(--s1); min-height: var(--row); color: var(--accent); font-weight: 400; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 
 /* ---- Controles */
@@ -238,6 +240,14 @@ canvas.pad { display: block; width: 100%; height: 180px; background: var(--surfa
 .sh-iva { flex: 1; border: 1px solid #000; text-align: center; }
 .sh-total { width: 62mm; display: flex; justify-content: space-between; background: #C0141C; color: #fff; font-weight: 700; padding: 0 2mm; }
 .sh-cond { font-size: 8.5pt; } .sh-cond ul { margin: 0 0 6px 30mm; padding: 0; }
+.sh-box .pre { font-size: inherit; }
+.sh-concepto.plain { border: 0; text-align: left; margin: 2mm 0 0; }
+.sh-sum { width: 100%; border-collapse: collapse; text-align: center; margin-bottom: 3mm; }
+.sh-sum th { background: #C0141C; color: #fff; font-size: 8pt; padding: 1mm; }
+.sh-sum td { border: 1px solid #000; border-top: 0; padding: 1.5mm; font-weight: 700; }
+.sh-sum td:last-child { border-bottom: 3px solid #C0141C; }
+.sh-pay { display: flex; gap: 10mm; margin-bottom: 1.5mm; font-size: 9pt; }
+.sh-pay span { font-weight: 700; }
 .sh-foot { margin-top: auto; padding-top: 4mm; text-align: center; font-size: 6.5pt; color: #555; }
 @media (max-width: 860px) { .sheet { zoom: .45; } }
 @media print {

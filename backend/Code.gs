@@ -31,6 +31,12 @@ var SHEETS = {
       'lineas', 'horasPrevistas', 'base', 'anticipoPct', 'validez', 'estado', 'notas', 'creado', 'modificado',
       'aceptadoEn', 'cerradoEn']
   },
+  invoices: {
+    name: 'Facturas',
+    cols: ['id', 'serie', 'numero', 'fecha', 'tipo', 'clienteId', 'cliente', 'clienteNif', 'clienteDireccion',
+      'referencia', 'lineas', 'base', 'ivaPct', 'iva', 'total', 'presupuestoId', 'entryIds', 'rectificaA',
+      'rectificadaPor', 'motivo', 'formaPago', 'vencimiento', 'estado', 'cobradaEn', 'creado', 'creadoPor']
+  },
   clients: {
     name: 'Clientes',
     cols: ['id', 'nombre', 'nif', 'direccion', 'telefono', 'email', 'notas', 'activo', 'creado', 'modificado']
@@ -40,7 +46,11 @@ var SHEETS = {
 /** Clase de parte: un parte normal o una orden SAT (las órdenes de presupuesto llegan en la fase 2). */
 var CLASES = ['parte', 'sat', 'orden'];
 /** Presupuestos: borrador -> aceptado (se generan órdenes) -> cerrado (listo para facturar). También rechazado. */
-var ESTADOS_PPTO = ['borrador', 'aceptado', 'cerrado', 'rechazado'];
+var ESTADOS_PPTO = ['borrador', 'aceptado', 'cerrado', 'rechazado', 'facturado'];
+/** Facturas: serie 1 las normales y serie R las rectificativas, cada una con su numeración correlativa. */
+var SERIE_FACTURA = '1';
+var SERIE_RECTIFICATIVA = 'R';
+var TIPOS_FACTURA = ['partes', 'presupuesto', 'anticipo'];
 var SERIE_PPTO = '2';
 var IVA_PCT = 21;
 
@@ -556,6 +566,115 @@ var ACTIONS = {
       if ((ordersByBudget_()[found.obj.id] || []).length) throw new AppError('Este presupuesto tiene órdenes de trabajo');
       sheet_('budgets').deleteRow(found.row);
       return { deleted: true };
+    });
+  } },
+
+  /* --- Facturas ----------------------------------------------------- */
+
+  /** Lo que queda por facturar: partes terminados, presupuestos cerrados y anticipos sin facturar. */
+  billingPending: { admin: true, fn: function () {
+    var entries = readAll_('entries').map(cleanEntry_)
+      .filter(function (e) { return e.estado === 'hecho' && !e.presupuestoId; })
+      .sort(function (a, b) { return (a.fecha + a.numero).localeCompare(b.fecha + b.numero); });
+    var invoices = readAll_('invoices').map(cleanInvoice_);
+    var orders = ordersByBudget_();
+    var budgets = readAll_('budgets').map(function (b) { return budgetSummary_(cleanBudget_(b), orders[b.id] || []); });
+    var anticipoDe = {};
+    invoices.forEach(function (f) { if (f.tipo === 'anticipo' && f.estado !== 'rectificada') anticipoDe[f.presupuestoId] = f; });
+    return {
+      partes: entries,
+      presupuestos: budgets.filter(function (b) { return b.estado === 'cerrado'; }),
+      anticipos: budgets.filter(function (b) { return b.estado === 'aceptado' && b.anticipoPct > 0 && !anticipoDe[b.id]; })
+    };
+  } },
+
+  /** Calcula la factura sin emitirla (vista previa) o la emite con el número siguiente. */
+  createInvoice: { admin: true, fn: function (req, user) {
+    var build = function () { return buildInvoice_(req); };
+    if (req.dryRun) return build();
+    return withLock_(function () {
+      var inv = build();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(String(req.fecha || ''))) throw new AppError('Falta la fecha de la factura');
+      var now = new Date().toISOString();
+      var row = {
+        id: Utilities.getUuid(), serie: SERIE_FACTURA, numero: nextCounter_('NEXT_FACTURA', 6), fecha: String(req.fecha),
+        tipo: inv.tipo, clienteId: inv.clienteId, cliente: inv.cliente, clienteNif: inv.clienteNif,
+        clienteDireccion: inv.clienteDireccion, referencia: inv.referencia, lineas: JSON.stringify(inv.lineas),
+        base: inv.base, ivaPct: IVA_PCT, iva: inv.iva, total: inv.total, presupuestoId: inv.presupuestoId || '',
+        entryIds: JSON.stringify(inv.entryIds || []), rectificaA: '', rectificadaPor: '', motivo: '',
+        formaPago: String(req.formaPago || 'TRANSFERENCIA BANCARIA').slice(0, 100),
+        vencimiento: /^\d{4}-\d{2}-\d{2}$/.test(String(req.vencimiento || '')) ? String(req.vencimiento) : String(req.fecha),
+        estado: 'emitida', cobradaEn: '', creado: now, creadoPor: user.nombre
+      };
+      appendRow_('invoices', row);
+      var ref = invoiceRef_(row);
+      if (inv.entryIds && inv.entryIds.length) markEntries_(inv.entryIds, ref);
+      if (inv.tipo === 'presupuesto') setBudgetEstado_(inv.presupuestoId, 'facturado');
+      return cleanInvoice_(row);
+    });
+  } },
+
+  listInvoices: { admin: true, fn: function (req) {
+    var f = req.filter || {};
+    return readAll_('invoices').map(cleanInvoice_)
+      .filter(function (x) { return (!f.desde || x.fecha >= f.desde) && (!f.hasta || x.fecha <= f.hasta); })
+      .sort(function (a, b) { return (b.fecha + b.ref).localeCompare(a.fecha + a.ref); });
+  } },
+
+  getInvoice: { admin: true, fn: function (req) {
+    var f = findById_('invoices', req.id);
+    if (!f) throw new AppError('Factura no encontrada');
+    return cleanInvoice_(f);
+  } },
+
+  setInvoicePaid: { admin: true, fn: function (req) {
+    return withLock_(function () {
+      var found = findRow_('invoices', req.id);
+      if (!found) throw new AppError('Factura no encontrada');
+      if (found.obj.estado === 'rectificada' || found.obj.serie === SERIE_RECTIFICATIVA) {
+        throw new AppError('Esta factura está rectificada');
+      }
+      found.obj.estado = req.paid ? 'cobrada' : 'emitida';
+      found.obj.cobradaEn = req.paid ? new Date().toISOString() : '';
+      writeRow_('invoices', found.row, found.obj);
+      return cleanInvoice_(found.obj);
+    });
+  } },
+
+  /**
+   * Una factura emitida no se borra ni se cambia: se anula con una rectificativa (serie R)
+   * con los mismos importes en negativo. Los partes y el presupuesto vuelven a quedar por facturar.
+   */
+  rectifyInvoice: { admin: true, fn: function (req, user) {
+    var motivo = String(req.motivo || '').trim();
+    if (!motivo) throw new AppError('Escribe el motivo de la rectificación');
+    return withLock_(function () {
+      var found = findRow_('invoices', req.id);
+      if (!found) throw new AppError('Factura no encontrada');
+      var o = cleanInvoice_(found.obj);
+      if (o.serie === SERIE_RECTIFICATIVA) throw new AppError('No se puede rectificar una factura rectificativa');
+      if (o.estado === 'rectificada') throw new AppError('Esta factura ya está rectificada');
+      var now = new Date().toISOString();
+      var fecha = Utilities.formatDate(new Date(), 'Europe/Madrid', 'yyyy-MM-dd');
+      var lineas = o.lineas.map(function (l) {
+        return { cantidad: -l.cantidad, descripcion: l.descripcion, precio: l.precio, importe: round2_(-l.importe) };
+      });
+      var row = {
+        id: Utilities.getUuid(), serie: SERIE_RECTIFICATIVA, numero: nextCounter_('NEXT_RECTIFICATIVA', 6), fecha: fecha,
+        tipo: o.tipo, clienteId: o.clienteId, cliente: o.cliente, clienteNif: o.clienteNif, clienteDireccion: o.clienteDireccion,
+        referencia: 'Rectifica la factura ' + o.ref + ' del ' + o.fecha.split('-').reverse().join('/'),
+        lineas: JSON.stringify(lineas), base: round2_(-o.base), ivaPct: o.ivaPct, iva: round2_(-o.iva), total: round2_(-o.total),
+        presupuestoId: o.presupuestoId, entryIds: JSON.stringify(o.entryIds), rectificaA: o.id, rectificadaPor: '',
+        motivo: motivo.slice(0, 500), formaPago: o.formaPago, vencimiento: fecha, estado: 'emitida', cobradaEn: '',
+        creado: now, creadoPor: user.nombre
+      };
+      appendRow_('invoices', row);
+      found.obj.estado = 'rectificada';
+      found.obj.rectificadaPor = row.id;
+      writeRow_('invoices', found.row, found.obj);
+      if (o.entryIds.length) unmarkEntries_(o.entryIds);
+      if (o.tipo === 'presupuesto') setBudgetEstado_(o.presupuestoId, 'cerrado');
+      return cleanInvoice_(row);
     });
   } },
 
@@ -1212,6 +1331,122 @@ function nextCounter_(key, width) {
   var n = Number(props.getProperty(key) || 1);
   props.setProperty(key, String(n + 1));
   return (new Array(width + 1).join('0') + n).slice(-width);
+}
+
+function invoiceRef_(f) {
+  return String(f.serie) + '-' + String(f.numero);
+}
+
+function cleanInvoice_(f) {
+  var parse = function (v) { try { return v ? JSON.parse(v) : []; } catch (err) { return []; } };
+  return {
+    id: f.id, serie: String(f.serie), numero: String(f.numero), ref: invoiceRef_(f), fecha: dateStr_(f.fecha),
+    tipo: String(f.tipo || ''), clienteId: String(f.clienteId || ''), cliente: String(f.cliente || ''),
+    clienteNif: String(f.clienteNif || ''), clienteDireccion: String(f.clienteDireccion || ''),
+    referencia: String(f.referencia || ''), lineas: parse(f.lineas), base: Number(f.base || 0),
+    ivaPct: Number(f.ivaPct || IVA_PCT), iva: Number(f.iva || 0), total: Number(f.total || 0),
+    presupuestoId: String(f.presupuestoId || ''), entryIds: parse(f.entryIds), rectificaA: String(f.rectificaA || ''),
+    rectificadaPor: String(f.rectificadaPor || ''), motivo: String(f.motivo || ''), formaPago: String(f.formaPago || ''),
+    vencimiento: dateStr_(f.vencimiento), estado: String(f.estado || 'emitida'), cobradaEn: String(f.cobradaEn || '')
+  };
+}
+
+function line_(cantidad, descripcion, precio) {
+  return { cantidad: round2_(cantidad), descripcion: descripcion, precio: round2_(precio), importe: round2_(cantidad * precio) };
+}
+
+/** Construye la factura (cliente, líneas e importes) a partir de partes, de un presupuesto cerrado o de su anticipo. */
+function buildInvoice_(req) {
+  var tipo = String(req.tipo || '');
+  if (TIPOS_FACTURA.indexOf(tipo) < 0) throw new AppError('Tipo de factura no válido');
+  var lineas = [];
+  var out = { tipo: tipo, entryIds: [], presupuestoId: '' };
+  var clientId = '';
+  if (tipo === 'partes') {
+    var ids = {};
+    (req.entryIds || []).forEach(function (id) { ids[id] = true; });
+    var entries = readAll_('entries').map(cleanEntry_).filter(function (e) { return ids[e.id]; })
+      .sort(function (a, b) { return (a.fecha + a.numero).localeCompare(b.fecha + b.numero); });
+    if (!entries.length) throw new AppError('Elige al menos un parte');
+    entries.forEach(function (e) {
+      if (e.estado === 'facturado') throw new AppError('El parte ' + e.numero + ' ya está facturado');
+      if (e.estado !== 'hecho') throw new AppError('El parte ' + e.numero + ' aún no está firmado por el cliente');
+      if (e.presupuestoId) throw new AppError('El parte ' + e.numero + ' es de un presupuesto: se factura con el presupuesto');
+    });
+    var clientIds = entries.map(function (e) { return e.clienteId; }).filter(String);
+    clientId = req.clienteId || clientIds[0] || '';
+    clientIds.forEach(function (c) { if (c !== clientId) throw new AppError('Los partes son de clientes distintos'); });
+    entries.forEach(function (e) {
+      var cuando = ' (parte ' + e.numero + ', ' + e.fecha.split('-').reverse().join('/') + ')';
+      if (e.horas) lineas.push(line_(e.horas, 'Mano de obra' + (e.tipo ? ' · ' + e.tipo.toLowerCase() : '') + cuando + (e.descripcion ? ': ' + e.descripcion : ''), e.precioHora || PRECIO_HORA));
+      if (e.importeDesplazamiento) lineas.push(line_(1, 'Desplazamiento' + cuando, e.importeDesplazamiento));
+      e.materialesLista.forEach(function (m) { if (m.nombre || m.precio) lineas.push(line_(1, m.nombre || 'Material', m.precio)); });
+    });
+    out.entryIds = entries.map(function (e) { return e.id; });
+    out.referencia = entries.length === 1 ? 'Parte ' + entries[0].numero : 'Partes ' + entries.map(function (e) { return e.numero; }).join(', ');
+  } else {
+    var b = findById_('budgets', req.presupuestoId);
+    if (!b) throw new AppError('Presupuesto no encontrado');
+    b = cleanBudget_(b);
+    clientId = b.clienteId;
+    out.presupuestoId = b.id;
+    var anticipos = readAll_('invoices').map(cleanInvoice_).filter(function (f) {
+      return f.presupuestoId === b.id && f.tipo === 'anticipo' && f.estado !== 'rectificada' && f.serie === SERIE_FACTURA;
+    });
+    if (tipo === 'anticipo') {
+      if (b.estado !== 'aceptado') throw new AppError('El anticipo se factura cuando el presupuesto está aceptado');
+      if (!(b.anticipoPct > 0)) throw new AppError('Este presupuesto no tiene anticipo');
+      if (anticipos.length) throw new AppError('El anticipo de este presupuesto ya está facturado (' + anticipos[0].ref + ')');
+      lineas.push(line_(1, 'Anticipo del ' + b.anticipoPct + ' % a la aceptación del presupuesto ' + budgetRef_(b) + (b.asunto ? ': ' + b.asunto : ''), b.base * b.anticipoPct / 100));
+      out.referencia = 'Presupuesto ' + budgetRef_(b) + ' · anticipo';
+    } else {
+      if (b.estado !== 'cerrado') throw new AppError('Cierra el presupuesto antes de facturarlo');
+      b.lineas.forEach(function (l) { lineas.push(line_(l.cantidad, l.descripcion, l.precio)); });
+      anticipos.forEach(function (f) { lineas.push(line_(1, 'A deducir: anticipo facturado en ' + f.ref, -f.base)); });
+      out.referencia = 'Presupuesto ' + budgetRef_(b);
+    }
+  }
+  var client = clientId ? findById_('clients', clientId) : null;
+  if (!client) throw new AppError('Elige el cliente de la factura', 'need_client');
+  if (!lineas.length) throw new AppError('La factura no tiene importes');
+  out.clienteId = client.id;
+  out.cliente = client.nombre;
+  out.clienteNif = client.nif;
+  out.clienteDireccion = client.direccion;
+  out.lineas = lineas;
+  out.base = round2_(lineas.reduce(function (s, l) { return s + l.importe; }, 0));
+  out.ivaPct = IVA_PCT;
+  out.iva = round2_(out.base * IVA_PCT / 100);
+  out.total = round2_(out.base + out.iva);
+  if (!(out.base > 0)) throw new AppError(tipo === 'presupuesto' ? 'El anticipo ya cubre todo el presupuesto: no hace falta otra factura' : 'El importe de la factura debe ser mayor que cero');
+  return out;
+}
+
+function unmarkEntries_(ids) {
+  var want = {};
+  ids.forEach(function (id) { want[id] = true; });
+  var sh = sheet_('entries');
+  var cols = SHEETS.entries.cols;
+  var last = sh.getLastRow();
+  if (last < 2) return;
+  var range = sh.getRange(2, 1, last - 1, cols.length);
+  var values = range.getValues();
+  var iE = cols.indexOf('estado');
+  var iF = cols.indexOf('facturaHolded');
+  var iM = cols.indexOf('modificado');
+  var now = new Date().toISOString();
+  values.forEach(function (r) {
+    if (want[r[0]] && r[iE] === 'facturado') { r[iE] = 'hecho'; r[iF] = ''; r[iM] = now; }
+  });
+  range.setNumberFormat('@').setValues(values);
+}
+
+function setBudgetEstado_(id, estado) {
+  var found = findRow_('budgets', id);
+  if (!found) return;
+  found.obj.estado = estado;
+  found.obj.modificado = new Date().toISOString();
+  writeRow_('budgets', found.row, found.obj);
 }
 
 function cleanClient_(c) {

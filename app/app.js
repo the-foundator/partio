@@ -1,5 +1,6 @@
 import { call, store, login, logout, fetchWorkers, fetchConfig, flushQueue } from './api.js';
 import { viewAllParts, viewSummary, viewJobs, viewBilling, renderAdminSettings } from './admin.js';
+import { viewBudgets, viewBudget, viewPrint } from './presupuestos.js';
 import { viewMyJobs, viewPlan, viewAssign, viewClients, viewClient } from './oficina.js';
 import { viewPartForm, viewPart, viewMyParts, onSynced } from './parte.js';
 import { esc, toast } from './ui.js';
@@ -35,14 +36,14 @@ async function sync({ quiet = true } = {}) {
 const routes = {
   login: viewLogin, nuevo: () => viewPartForm(), editar: viewPartForm, parte: viewPart, partes: viewMyParts,
   ajustes: viewSettings, todos: viewAllParts, resumen: viewSummary, trabajos: viewJobs, facturacion: viewBilling,
-  hoy: viewMyJobs, planificar: viewPlan, asignar: viewAssign, clientes: viewClients, cliente: viewClient
+  hoy: viewMyJobs, presupuestos: viewBudgets, presupuesto: viewBudget, imprimir: viewPrint, planificar: viewPlan, asignar: viewAssign, clientes: viewClients, cliente: viewClient
 };
-const ADMIN_ROUTES = ['todos', 'resumen', 'trabajos', 'facturacion', 'planificar', 'asignar', 'clientes', 'cliente'];
-const TAB_OF = { editar: 'nuevo', parte: 'partes', asignar: 'planificar', cliente: 'clientes' };
+const ADMIN_ROUTES = ['todos', 'resumen', 'trabajos', 'facturacion', 'planificar', 'asignar', 'clientes', 'cliente', 'presupuestos', 'presupuesto', 'imprimir'];
+const TAB_OF = { editar: 'nuevo', parte: 'partes', asignar: 'planificar', cliente: 'clientes', presupuesto: 'presupuestos', imprimir: 'presupuestos' };
 
 function route() {
   const session = store.session();
-  const [name, arg, arg2] = location.hash.replace(/^#\/?/, '').split('/');
+  const [name, arg, arg2, arg3] = location.hash.replace(/^#\/?/, '').split('/');
   if (!session) {
     $tabs.hidden = true;
     $user.textContent = '';
@@ -57,7 +58,7 @@ function route() {
   document.body.classList.toggle('admin', isAdmin);
   $tabs.querySelectorAll('a').forEach((a) => a.classList.toggle('active', a.dataset.tab === (TAB_OF[key] || key)));
   $tabs.querySelector('a.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  routes[key](arg, arg2);
+  routes[key](arg, arg2, arg3);
 }
 
 function navigate(hash) {

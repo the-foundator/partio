@@ -53,7 +53,7 @@ export function viewPartForm(editId) {
       </div>
       ${editing && editing.trabajador && editing.trabajadorId !== store.session().user.id ? `<p class="muted">Parte de <strong>${esc(editing.trabajador)}</strong></p>` : ''}
       ${editing && editing.asignadoPor ? `<div class="g">
-        <div class="r"><span class="rl">${editing.clase === 'sat' ? 'Orden SAT' : 'Trabajo asignado'}</span><span class="muted">${esc(fmtDate(editing.fecha))}</span></div>
+        <div class="r"><span class="rl">${editing.presupuestoNumero ? `Orden · <strong>REF PPTO ${esc(editing.presupuestoNumero)}</strong>` : editing.clase === 'sat' ? 'Orden SAT' : 'Trabajo asignado'}</span><span class="muted">${esc(fmtDate(editing.fecha))}</span></div>
         ${editing.telefono ? `<a class="r" href="tel:${esc(String(editing.telefono).replace(/[^\d+]/g, ''))}"><span class="rl">Llamar al cliente</span><span class="num">${esc(editing.telefono)}</span></a>` : ''}
       </div>` : ''}
       ${editing && editing.estado === 'hecho' ? '<p class="error">Este parte ya está firmado. Si lo cambias, el cliente tendrá que volver a firmarlo.</p>' : ''}

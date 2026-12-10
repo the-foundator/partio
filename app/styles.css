@@ -255,6 +255,35 @@ canvas.pad { display: block; width: 100%; height: 180px; background: var(--surfa
 .weeknav button.link { min-height: 40px; margin-left: auto; }
 a.r { color: inherit; }
 
+/* Calendario mensual */
+.plan { display: grid; gap: var(--s3); }
+.cal { padding: var(--s1) var(--s2) var(--s2); margin-bottom: 0; }
+.cal-head { display: flex; align-items: center; gap: var(--s1); min-height: var(--row); }
+.cal-head strong { flex: 1; text-align: center; }
+.cal-head button.small:not(.link) { width: 40px; padding: 0; font-size: 20px; }
+.cal-head button.link { min-height: 40px; padding: 0 0 0 var(--s1); }
+.cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); row-gap: 2px; }
+.cal-dow { text-align: center; font-size: 12px; font-weight: 700; color: var(--text-3); padding: 4px 0; }
+.cal-day { display: flex; flex-direction: column; align-items: center; gap: 2px; min-height: 52px; padding: 4px 0; border: 0; border-radius: 0; background: none; font-weight: 400; color: var(--text); cursor: pointer; }
+.cal-day:active { background: none; }
+.cal-day .n { width: 32px; height: 32px; display: flex; align-items: center; justify-content: center; border-radius: 50%; font-size: 15px; font-variant-numeric: tabular-nums; }
+@media (hover: hover) { .cal-day:hover .n { background: var(--bg); } }
+.cal-day.out { color: var(--text-3); }
+.cal-day.today .n { color: var(--accent); font-weight: 700; }
+.cal-day.sel .n { background: #DADDE2; font-weight: 700; }
+.dots { display: flex; align-items: center; height: 14px; }
+.dots i { width: 13px; height: 13px; border-radius: 50%; border: 2px solid var(--surface); box-sizing: border-box; }
+.dots i + i { margin-left: -5px; }
+.dots i.more { display: flex; align-items: center; justify-content: center; width: 14px; height: 14px; background: var(--text-2); color: #fff; font-size: 11px; font-style: normal; font-weight: 700; line-height: 1; }
+.cal-legend { display: flex; flex-wrap: wrap; gap: 4px var(--s2); margin-top: var(--s1); font-size: 13px; color: var(--text-2); }
+.cal-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.cal-legend i, .wdot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; flex: none; }
+.wdot { align-self: center; }
+@media (min-width: 900px) {
+  .plan { grid-template-columns: minmax(0, 1fr) minmax(280px, 360px); align-items: start; }
+  .plan .day .g { margin-bottom: 0; }
+}
+
 /* Muchas pestañas (jefe en tablet o móvil): se desplazan en horizontal */
 .tabs { overflow-x: auto; scrollbar-width: none; }
 .tabs::-webkit-scrollbar { display: none; }

@@ -94,6 +94,9 @@ test('parte: por hacer, por firmar, firmado', () => {
   assert.strictEqual(r.data.firmado, true);
   assert.strictEqual(r.data.firma, undefined, 'la firma no viaja en las listas');
   assert.strictEqual(post({ action: 'getEntry', token: joan.token, id: 'p1' }).data.firma, FIRMA);
+  // Los listados no leen la columna de la firma, pero sí las de antes y después.
+  const listed = post({ action: 'myEntries', token: joan.token }).data.find((e) => e.id === 'p1');
+  assert.deepStrictEqual([listed.firmado, listed.firma, listed.firmante, listed.total], [true, undefined, 'Pepe', 185.5]);
   // Reenvío idéntico (cola sin conexión) no falla; cambiarlo sí
   assert.ok(post({ action: 'saveEntry', token: joan.token, entry: { ...full, estado: 'hecho', firma: FIRMA } }).ok);
   assert.match(post({ action: 'saveEntry', token: joan.token, entry: { ...full, horas: 5 } }).error, /firmado/);

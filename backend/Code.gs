@@ -1022,10 +1022,13 @@ function addWorker_(nombre, rol, pin) {
 /* Hoja de cálculo                                                     */
 /* ------------------------------------------------------------------ */
 
+var ss_ = null;
 function spreadsheet_() {
+  // openById es lento y antes se llamaba varias veces en cada petición.
+  if (ss_) return ss_;
   var id = PropertiesService.getScriptProperties().getProperty('SPREADSHEET_ID');
   if (!id) throw new AppError('Backend sin configurar: ejecuta setup()');
-  return SpreadsheetApp.openById(id);
+  return (ss_ = SpreadsheetApp.openById(id));
 }
 
 var headersChecked_ = {};
@@ -1056,7 +1059,11 @@ function readAll_(key) {
   var last = sh.getLastRow();
   if (last < 2) return [];
   var cols = SHEETS[key].cols;
-  return sh.getRange(2, 1, last - 1, cols.length).getValues().map(function (r) { return toObj_(cols, r); });
+  // Las firmas (hasta 48 KB cada una) no se leen en los listados: solo getEntry las necesita y usa findRow_.
+  var k = key === 'entries' ? cols.indexOf('firma') : -1;
+  if (k < 0) return sh.getRange(2, 1, last - 1, cols.length).getValues().map(function (r) { return toObj_(cols, r); });
+  var after = sh.getRange(2, k + 2, last - 1, cols.length - k - 1).getValues();
+  return sh.getRange(2, 1, last - 1, k).getValues().map(function (r, i) { return toObj_(cols, r.concat([''], after[i])); });
 }
 
 function toObj_(cols, r) {
@@ -1138,7 +1145,7 @@ function cleanEntry_(e, withFirma) {
     out.total = round2_(out.importeHoras + out.importeDesplazamiento + out.importeMateriales);
   }
   out.clase = out.clase || 'parte';
-  out.firmado = !!e.firma;
+  out.firmado = !!(e.firma || e.firmadoEn);
   if (!withFirma) delete out.firma;
   return out;
 }

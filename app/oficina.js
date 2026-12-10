@@ -1,6 +1,7 @@
 // Fase 1 de Partio sin Holded: clientes, planificación (trabajos asignados) y «Mis trabajos».
 import { call, store, flushQueue, fetchMyEntries } from './api.js';
-import { esc, today, uuid, fmtDate, toast, weekStart, addDays, entryCache, ESTADO_TAG } from './ui.js';
+import { acceptedBudgets } from './presupuestos.js';
+import { esc, today, uuid, fmtDate, fmtHours, toast, weekStart, addDays, entryCache, ESTADO_TAG } from './ui.js';
 
 const $view = () => document.getElementById('view');
 const isCurrent = (route) => location.hash.startsWith('#/' + route);
@@ -26,7 +27,7 @@ function jobItem(e, { showWorker = false } = {}) {
   return `
     <li>
       <a href="${href}">
-        <div class="l1"><strong class="num">${esc(e.numero || '—')}</strong><span class="clip">${esc(e.cliente || 'Sin cliente')}</span>${CLASE_TAG[e.clase] || ''}</div>
+        <div class="l1"><strong class="num">${esc(e.numero || '—')}</strong><span class="clip">${esc(e.cliente || 'Sin cliente')}</span>${e.presupuestoNumero ? `<span class="tag">REF ${esc(e.presupuestoNumero)}</span>` : (CLASE_TAG[e.clase] || '')}</div>
         <div class="l2"><span class="clip">${sub}</span>${ESTADO_TAG[e.estado] || ''}</div>
         ${e.descripcion ? `<div class="l2"><span class="clip">${esc(e.descripcion)}</span></div>` : ''}
       </a>
@@ -49,13 +50,28 @@ export async function viewMyJobs() {
       ['Hoy', list.filter((e) => e.fecha === t)],
       ['Próximos días', list.filter((e) => e.fecha > t)]
     ].filter(([, l]) => l.length);
+    // Presupuestos en los que trabaja, con su avance (sin importes).
+    const byRef = new Map();
+    store.entries().filter((e) => e.presupuestoNumero).forEach((e) => {
+      const p = byRef.get(e.presupuestoNumero) || { ref: e.presupuestoNumero, cliente: e.cliente, total: 0, hechas: 0, horas: 0 };
+      p.total++;
+      if (e.estado === 'hecho' || e.estado === 'facturado') p.hechas++;
+      if (e.estado !== 'por_hacer') p.horas += Number(e.horas || 0);
+      byRef.set(e.presupuestoNumero, p);
+    });
+    const projects = [...byRef.values()].filter((p) => p.hechas < p.total);
     $v.innerHTML = `
       <div class="page-head"><h1>Mis trabajos</h1><span class="muted">${esc(fmtDate(t))}</span></div>
       ${groups.length ? groups.map(([title, l]) => `
         <div class="gt"><span>${title}</span><span class="num">${l.length}</span></div>
         <div class="g"><ul class="entries">${l.map((e) => jobItem({ ...e, tipo: title === 'Hoy' ? e.tipo : `${fmtDate(e.fecha)} · ${e.tipo || ''}` })).join('')}</ul></div>`).join('')
         : loading ? skel
-        : '<div class="g"><div class="empty"><p>No tienes trabajos asignados.</p><a href="#/nuevo">Hacer un parte nuevo</a></div></div>'}`;
+        : '<div class="g"><div class="empty"><p>No tienes trabajos asignados.</p><a href="#/nuevo">Hacer un parte nuevo</a></div></div>'}
+      ${projects.length ? `<div class="gt"><span>Proyectos abiertos</span><span class="num">${projects.length}</span></div>
+        <div class="g"><ul class="entries">${projects.map((p) => `<li><div class="item">
+          <div class="l1"><span class="tag">REF ${esc(p.ref)}</span><span class="clip">${esc(p.cliente)}</span><span class="muted num">${fmtHours(p.horas)}</span></div>
+          <div class="l2"><span>${p.hechas} de ${p.total} órdenes hechas</span></div>
+        </div></li>`).join('')}</ul></div>` : ''}`;
   };
   render(true);
   await flushQueue();
@@ -124,14 +140,15 @@ export async function viewPlan() {
 
 // ---------------------------------------------------------------- Nuevo trabajo / editar asignación
 
-export async function viewAssign(arg, arg2) {
+export async function viewAssign(arg, arg2, arg3) {
   const $v = $view();
   const editId = arg && arg !== 'nuevo' ? decodeURIComponent(arg) : '';
   $v.innerHTML = `<h1>${editId ? 'Cambiar trabajo' : 'Nuevo trabajo'}</h1>` + skel;
   let cs;
   let ws;
+  let bs;
   try {
-    [cs, ws] = await Promise.all([clients(true), activeWorkers()]);
+    [cs, ws, bs] = await Promise.all([clients(true), activeWorkers(), acceptedBudgets().catch(() => [])]);
   } catch (err) {
     $v.innerHTML = `<h1>${editId ? 'Cambiar trabajo' : 'Nuevo trabajo'}</h1>` + errorBox(err.message);
     return;
@@ -140,7 +157,8 @@ export async function viewAssign(arg, arg2) {
   const cfg = store.config();
   const e = editId ? entryCache.get(editId) : null;
   if (editId && !e) { location.hash = '#/planificar'; return; }
-  const a = e || { id: uuid(), clase: 'parte', fecha: /^\d{4}-\d{2}-\d{2}$/.test(arg2 || '') ? arg2 : today(), tipo: cfg.workTypes[0], trabajadorId: ws.length === 1 ? ws[0].id : '' };
+  const pptoId = arg3 ? decodeURIComponent(arg3) : '';
+  const a = e || { id: uuid(), clase: pptoId ? 'orden' : 'parte', presupuestoId: pptoId, fecha: /^\d{4}-\d{2}-\d{2}$/.test(arg2 || '') ? arg2 : today(), tipo: pptoId ? 'Instalación' : cfg.workTypes[0], trabajadorId: ws.length === 1 ? ws[0].id : '' };
   const opt = (v, label, cur) => `<option value="${esc(v)}" ${v === cur ? 'selected' : ''}>${esc(label)}</option>`;
   const seg = (name, opts, cur) => `<div class="segc" role="radiogroup">${opts.map(([v, l]) => `<label><input type="radio" name="${name}" value="${esc(v)}" ${v === cur ? 'checked' : ''}><span>${esc(l)}</span></label>`).join('')}</div>`;
 
@@ -149,12 +167,15 @@ export async function viewAssign(arg, arg2) {
       <div class="page-head"><h1>${editId ? 'Cambiar trabajo' : 'Nuevo trabajo'}</h1>${e && e.numero ? `<span class="muted num">Nº ${esc(e.numero)}</span>` : ''}</div>
       <div class="gt">Qué</div>
       <div class="g">
-        <div class="r">${seg('clase', [['parte', 'Parte de trabajo'], ['sat', 'Orden SAT']], a.clase || 'parte')}</div>
+        <div class="r">${seg('clase', [['parte', 'Parte de trabajo'], ['sat', 'Orden SAT'], ['orden', 'Orden de presupuesto']], a.clase || 'parte')}</div>
+        <label class="r" id="ppto-row"><span class="rl">Presupuesto</span>
+          <select name="presupuestoId" class="rc">${opt('', bs.length ? 'Elegir' : 'No hay presupuestos aceptados', a.presupuestoId || '')}${bs.map((b) => opt(b.id, `${b.ref} · ${b.cliente}`, a.presupuestoId || '')).join('')}${a.presupuestoId && !bs.some((b) => b.id === a.presupuestoId) ? opt(a.presupuestoId, a.presupuestoNumero || 'Presupuesto', a.presupuestoId) : ''}</select>
+        </label>
         <div class="r">${seg('tipo', cfg.workTypes.map((t) => [t, t]), a.tipo)}</div>
         <div class="r full"><textarea name="descripcion" rows="3" placeholder="Qué hay que hacer" aria-label="Qué hay que hacer">${esc(a.descripcion || '')}</textarea></div>
       </div>
-      <div class="gt">Cliente</div>
-      <div class="g">
+      <div class="gt cliente-grp">Cliente</div>
+      <div class="g cliente-grp">
         <label class="r"><span class="rl">Cliente</span>
           <select name="clienteId" class="rc">
             ${opt('', 'Elegir', a.clienteId || '')}
@@ -183,8 +204,16 @@ export async function viewAssign(arg, arg2) {
   let tipoTouched = !!e;
   $f.querySelectorAll('input[name=tipo]').forEach((r) => { r.onchange = () => { tipoTouched = true; }; });
   $f.querySelectorAll('input[name=clase]').forEach((r) => {
-    r.onchange = () => { if (!tipoTouched) $f.elements.tipo.value = r.value === 'sat' ? 'Reparación' : cfg.workTypes[0]; };
+    r.onchange = () => { if (!tipoTouched) $f.elements.tipo.value = { sat: 'Reparación', orden: 'Instalación' }[r.value] || cfg.workTypes[0]; };
   });
+  // Una orden de presupuesto toma el cliente del presupuesto.
+  const syncClase = () => {
+    const orden = $f.elements.clase.value === 'orden';
+    $v.querySelector('#ppto-row').hidden = !orden;
+    $v.querySelectorAll('.cliente-grp').forEach((x) => { x.hidden = orden; });
+  };
+  $f.querySelectorAll('input[name=clase]').forEach((r) => r.addEventListener('change', syncClase));
+  syncClase();
   const $client = $f.elements.clienteId;
   // Al elegir cliente, propone su dirección y teléfono.
   $client.onchange = () => {
@@ -200,7 +229,9 @@ export async function viewAssign(arg, arg2) {
     const fd = new FormData($f);
     const entry = Object.fromEntries(fd.entries());
     entry.id = a.id;
-    if (!entry.clienteId) return toast('Elige el cliente', 'error');
+    if (entry.clase === 'orden' && !entry.presupuestoId) return toast('Elige el presupuesto', 'error');
+    if (entry.clase !== 'orden' && !entry.clienteId) return toast('Elige el cliente', 'error');
+    if (entry.clase === 'orden') { delete entry.clienteId; delete entry.direccion; delete entry.telefono; }
     if (!entry.trabajadorId) return toast('Elige el trabajador', 'error');
     if (!entry.fecha) return toast('Elige el día', 'error');
     const btn = $v.querySelector('#save');
@@ -210,7 +241,7 @@ export async function viewAssign(arg, arg2) {
       entryCache.set(saved.id, saved);
       toast(editId ? 'Trabajo cambiado' : `Asignado a ${saved.trabajador}`, 'ok');
       planWeek = weekStart(new Date(saved.fecha + 'T12:00'));
-      location.hash = '#/planificar';
+      location.hash = pptoId ? '#/presupuesto/' + encodeURIComponent(pptoId) : '#/planificar';
     } catch (err) {
       btn.disabled = false;
       toast(err.message, 'error');

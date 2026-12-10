@@ -47,7 +47,13 @@ export const addDays = (iso, n) => {
 // Visitas vistas en pantalla (propias o, para el administrador, de todos), para poder editarlas.
 export const entryCache = new Map();
 
-export const eur = (n) => Number(n || 0).toLocaleString('es-ES', { style: 'currency', currency: 'EUR' });
+/** 1234.5 -> "1.234,50" (el formato de España no agrupa los miles en números de 4 cifras; aquí sí). */
+export const num2 = (n) => {
+  const v = Math.round(Number(n || 0) * 100) / 100;
+  const [i, d] = Math.abs(v).toFixed(2).split('.');
+  return (v < 0 ? '-' : '') + i.replace(/\B(?=(\d{3})+(?!\d))/g, '.') + ',' + d;
+};
+export const eur = (n) => num2(n) + ' €';
 export const ESTADO_LABEL = { por_hacer: 'Por hacer', por_firmar: 'Por firmar', hecho: 'Hecho', facturado: 'Facturado' };
 export const ESTADO_TAG = {
   por_hacer: '<span class="tag warn">Por hacer</span>',

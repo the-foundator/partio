@@ -23,7 +23,13 @@ var SHEETS = {
       'facturaHolded', 'creado', 'modificado',
       'numero', 'desplazamiento', 'precioHora', 'importeHoras', 'importeDesplazamiento', 'importeMateriales',
       'total', 'firma', 'firmante', 'firmadoEn',
-      'clienteId', 'clase', 'telefono', 'asignadoPor']
+      'clienteId', 'clase', 'telefono', 'asignadoPor', 'presupuestoId', 'presupuestoNumero']
+  },
+  budgets: {
+    name: 'Presupuestos',
+    cols: ['id', 'serie', 'numero', 'fecha', 'clienteId', 'cliente', 'clienteNif', 'clienteDireccion', 'asunto',
+      'lineas', 'horasPrevistas', 'base', 'anticipoPct', 'validez', 'estado', 'notas', 'creado', 'modificado',
+      'aceptadoEn', 'cerradoEn']
   },
   clients: {
     name: 'Clientes',
@@ -32,7 +38,11 @@ var SHEETS = {
 };
 
 /** Clase de parte: un parte normal o una orden SAT (las órdenes de presupuesto llegan en la fase 2). */
-var CLASES = ['parte', 'sat'];
+var CLASES = ['parte', 'sat', 'orden'];
+/** Presupuestos: borrador -> aceptado (se generan órdenes) -> cerrado (listo para facturar). También rechazado. */
+var ESTADOS_PPTO = ['borrador', 'aceptado', 'cerrado', 'rechazado'];
+var SERIE_PPTO = '2';
+var IVA_PCT = 21;
 
 /** Precio fijo por hora (sin IVA). */
 var PRECIO_HORA = 40;
@@ -235,7 +245,9 @@ var ACTIONS = {
         clienteId: existing ? existing.obj.clienteId : '',
         clase: existing && existing.obj.clase ? existing.obj.clase : 'parte',
         telefono: existing ? existing.obj.telefono : '',
-        asignadoPor: existing ? existing.obj.asignadoPor : ''
+        asignadoPor: existing ? existing.obj.asignadoPor : '',
+        presupuestoId: existing ? existing.obj.presupuestoId : '',
+        presupuestoNumero: existing ? existing.obj.presupuestoNumero : ''
       };
       if (existing) writeRow_('entries', existing.row, row);
       else appendRow_('entries', row);
@@ -392,6 +404,13 @@ var ACTIONS = {
     var clase = CLASES.indexOf(a.clase) >= 0 ? a.clase : 'parte';
     var w = findById_('workers', a.trabajadorId);
     if (!w || !isTrue_(w.activo)) throw new AppError('Trabajador no encontrado');
+    var budget = null;
+    if (clase === 'orden') {
+      budget = a.presupuestoId ? findById_('budgets', a.presupuestoId) : null;
+      if (!budget) throw new AppError('Elige el presupuesto de la orden');
+      if (budget.estado !== 'aceptado') throw new AppError('Solo se crean órdenes de un presupuesto aceptado');
+      a.clienteId = budget.clienteId;
+    }
     var client = a.clienteId ? findById_('clients', a.clienteId) : null;
     if (a.clienteId && !client) throw new AppError('Cliente no encontrado');
     var nombreCliente = client ? client.nombre : String(a.cliente || '').trim();
@@ -417,14 +436,126 @@ var ACTIONS = {
       row.direccion = String(a.direccion != null && a.direccion !== '' ? a.direccion : (client ? client.direccion : '')).slice(0, 200);
       row.telefono = String(a.telefono != null && a.telefono !== '' ? a.telefono : (client ? client.telefono : '')).slice(0, 40);
       row.fecha = String(a.fecha);
-      row.tipo = WORK_TYPES.indexOf(a.tipo) >= 0 ? a.tipo : (clase === 'sat' ? 'Reparación' : WORK_TYPES[0]);
+      row.tipo = WORK_TYPES.indexOf(a.tipo) >= 0 ? a.tipo : (clase === 'sat' ? 'Reparación' : clase === 'orden' ? 'Instalación' : WORK_TYPES[0]);
       row.descripcion = String(a.descripcion || '').slice(0, 2000);
       row.clase = clase;
       row.asignadoPor = user.nombre;
+      row.presupuestoId = budget ? budget.id : '';
+      row.presupuestoNumero = budget ? budgetRef_(budget) : '';
       row.modificado = now;
       if (found) writeRow_('entries', found.row, row);
       else appendRow_('entries', row);
       return cleanEntry_(row);
+    });
+  } },
+
+  /* --- Presupuestos ------------------------------------------------ */
+
+  listBudgets: { admin: true, fn: function () {
+    var orders = ordersByBudget_();
+    return readAll_('budgets').map(function (b) { return budgetSummary_(cleanBudget_(b), orders[b.id] || []); })
+      .sort(function (a, b) { return String(b.numero).localeCompare(String(a.numero)); });
+  } },
+
+  getBudget: { admin: true, fn: function (req) {
+    var b = findById_('budgets', req.id);
+    if (!b) throw new AppError('Presupuesto no encontrado');
+    var orders = (ordersByBudget_()[b.id] || []);
+    var out = budgetSummary_(cleanBudget_(b), orders);
+    out.ordenes = orders.sort(function (x, y) { return (x.fecha + x.numero).localeCompare(y.fecha + y.numero); });
+    return out;
+  } },
+
+  saveBudget: { admin: true, fn: function (req) {
+    var b = req.budget || {};
+    var client = findById_('clients', b.clienteId);
+    if (!client) throw new AppError('Elige el cliente');
+    var lineas = parseLines_(b.lineas);
+    if (!lineas.length) throw new AppError('Añade al menos una línea al presupuesto');
+    var anticipo = Number(b.anticipoPct || 0);
+    if (!(anticipo >= 0 && anticipo <= 100)) throw new AppError('El anticipo debe estar entre 0 y 100 %');
+    var horas = Number(b.horasPrevistas || 0);
+    if (!(horas >= 0 && horas <= 10000)) throw new AppError('Horas previstas no válidas');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(b.fecha || ''))) throw new AppError('Falta la fecha');
+    return withLock_(function () {
+      var found = b.id ? findRow_('budgets', b.id) : null;
+      if (found && found.obj.estado !== 'borrador') {
+        throw new AppError('Este presupuesto ya está ' + found.obj.estado + ' y no se puede cambiar');
+      }
+      var now = new Date().toISOString();
+      var row = {
+        id: found ? found.obj.id : (b.id || Utilities.getUuid()),
+        serie: found ? found.obj.serie : SERIE_PPTO,
+        numero: found ? found.obj.numero : nextCounter_('NEXT_PPTO', 6),
+        fecha: String(b.fecha),
+        clienteId: client.id,
+        cliente: client.nombre,
+        clienteNif: client.nif,
+        clienteDireccion: client.direccion,
+        asunto: String(b.asunto || '').slice(0, 500),
+        lineas: JSON.stringify(lineas),
+        horasPrevistas: round2_(horas),
+        base: round2_(lineas.reduce(function (s, l) { return s + l.importe; }, 0)),
+        anticipoPct: round2_(anticipo),
+        validez: Math.max(1, Math.min(365, Number(b.validez || 15))),
+        estado: 'borrador',
+        notas: String(b.notas || '').slice(0, 2000),
+        creado: found ? found.obj.creado : now,
+        modificado: now,
+        aceptadoEn: '',
+        cerradoEn: ''
+      };
+      if (found) writeRow_('budgets', found.row, row);
+      else appendRow_('budgets', row);
+      return budgetSummary_(cleanBudget_(row), []);
+    });
+  } },
+
+  /** Cambia el estado: aceptar, rechazar, volver a borrador, cerrar o reabrir. */
+  setBudgetState: { admin: true, fn: function (req) {
+    var to = String(req.estado || '');
+    if (ESTADOS_PPTO.indexOf(to) < 0) throw new AppError('Estado no válido');
+    return withLock_(function () {
+      var found = findRow_('budgets', req.id);
+      if (!found) throw new AppError('Presupuesto no encontrado');
+      var b = found.obj;
+      var orders = ordersByBudget_()[b.id] || [];
+      var allowed = {
+        borrador: ['aceptado', 'rechazado'],
+        aceptado: ['cerrado', 'borrador'],
+        rechazado: ['borrador'],
+        cerrado: ['aceptado']
+      }[b.estado] || [];
+      if (allowed.indexOf(to) < 0) throw new AppError('No se puede pasar de ' + b.estado + ' a ' + to);
+      if (b.estado === 'aceptado' && to === 'borrador' && orders.length) {
+        throw new AppError('Este presupuesto ya tiene órdenes de trabajo. Bórralas antes de volver a borrador.');
+      }
+      if (to === 'cerrado') {
+        var pending = orders.filter(function (o) { return o.estado === 'por_hacer' || o.estado === 'por_firmar'; });
+        if (pending.length && !req.force) {
+          throw new AppError('Quedan ' + pending.length + ' órdenes sin terminar', 'pending_orders');
+        }
+      }
+      var now = new Date().toISOString();
+      if (to === 'aceptado' && !b.aceptadoEn) b.aceptadoEn = now;
+      b.cerradoEn = to === 'cerrado' ? now : '';
+      b.estado = to;
+      b.modificado = now;
+      writeRow_('budgets', found.row, b);
+      return budgetSummary_(cleanBudget_(b), orders);
+    });
+  } },
+
+  deleteBudget: { admin: true, fn: function (req) {
+    return withLock_(function () {
+      var found = findRow_('budgets', req.id);
+      if (!found) return { deleted: false };
+      if (found.obj.estado !== 'borrador' && found.obj.estado !== 'rechazado') {
+        throw new AppError('Solo se borran presupuestos en borrador o rechazados');
+      }
+      if ((ordersByBudget_()[found.obj.id] || []).length) throw new AppError('Este presupuesto tiene órdenes de trabajo');
+      sheet_('budgets').deleteRow(found.row);
+      return { deleted: true };
     });
   } },
 
@@ -1010,6 +1141,70 @@ function cleanEntry_(e, withFirma) {
   out.firmado = !!e.firma;
   if (!withFirma) delete out.firma;
   return out;
+}
+
+function cleanBudget_(b) {
+  return {
+    id: b.id, serie: String(b.serie || SERIE_PPTO), numero: String(b.numero || ''), ref: budgetRef_(b),
+    fecha: dateStr_(b.fecha), clienteId: b.clienteId, cliente: String(b.cliente || ''),
+    clienteNif: String(b.clienteNif || ''), clienteDireccion: String(b.clienteDireccion || ''),
+    asunto: String(b.asunto || ''), lineas: parseLines_(b.lineas), horasPrevistas: Number(b.horasPrevistas || 0),
+    base: Number(b.base || 0), anticipoPct: Number(b.anticipoPct || 0), validez: Number(b.validez || 15),
+    ivaPct: IVA_PCT, estado: b.estado || 'borrador', notas: String(b.notas || ''),
+    aceptadoEn: String(b.aceptadoEn || ''), cerradoEn: String(b.cerradoEn || '')
+  };
+}
+
+function budgetRef_(b) {
+  return String(b.serie || SERIE_PPTO) + '-' + String(b.numero || '');
+}
+
+/** Añade al presupuesto el avance de sus órdenes de trabajo. */
+function budgetSummary_(b, orders) {
+  var done = orders.filter(function (o) { return o.estado === 'hecho' || o.estado === 'facturado'; });
+  b.ordenesTotal = orders.length;
+  b.ordenesHechas = done.length;
+  b.horasReales = round2_(orders.reduce(function (s, o) { return s + (o.estado === 'por_hacer' ? 0 : Number(o.horas || 0)); }, 0));
+  b.materialesReales = round2_(orders.reduce(function (s, o) { return s + Number(o.importeMateriales || 0); }, 0));
+  b.iva = round2_(b.base * IVA_PCT / 100);
+  b.total = round2_(b.base + b.iva);
+  b.anticipo = round2_(b.base * b.anticipoPct / 100);
+  return b;
+}
+
+function ordersByBudget_() {
+  var map = {};
+  readAll_('entries').forEach(function (e) {
+    if (!e.presupuestoId) return;
+    (map[e.presupuestoId] = map[e.presupuestoId] || []).push(cleanEntry_(e));
+  });
+  return map;
+}
+
+/** Líneas de presupuesto: [{cantidad, descripcion, precio, importe}]. */
+function parseLines_(v) {
+  var list = v;
+  if (typeof v === 'string') {
+    try { list = v ? JSON.parse(v) : []; } catch (err) { list = []; }
+  }
+  if (!Array.isArray(list)) list = [];
+  return list.map(function (l) {
+    var cantidad = round2_(Number(String((l && l.cantidad) == null ? 1 : l.cantidad).replace(',', '.')) || 0);
+    var precio = round2_(Number(String((l && l.precio) || 0).replace(',', '.')) || 0);
+    return {
+      cantidad: cantidad,
+      descripcion: String((l && l.descripcion) || '').trim().slice(0, 2000),
+      precio: precio,
+      importe: round2_(cantidad * precio)
+    };
+  }).filter(function (l) { return l.descripcion || l.precio; }).slice(0, 100);
+}
+
+function nextCounter_(key, width) {
+  var props = PropertiesService.getScriptProperties();
+  var n = Number(props.getProperty(key) || 1);
+  props.setProperty(key, String(n + 1));
+  return (new Array(width + 1).join('0') + n).slice(-width);
 }
 
 function cleanClient_(c) {

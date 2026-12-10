@@ -20,14 +20,14 @@ async function activeWorkers() {
   return workersCache;
 }
 
-function jobItem(e, { showWorker = false } = {}) {
+function jobItem(e, { showWorker = false, dot = '' } = {}) {
   // En la planificación, un trabajo por hacer se abre para cambiarlo (día, trabajador…).
   const href = `#/${e.estado === 'por_hacer' ? (showWorker ? 'asignar' : 'editar') : 'parte'}/${encodeURIComponent(e.id)}`;
   const sub = [e.tipo, showWorker ? e.trabajador : '', e.direccion].filter(Boolean).map(esc).join(' · ');
   return `
     <li>
       <a href="${href}">
-        <div class="l1"><strong class="num">${esc(e.numero || '—')}</strong><span class="clip">${esc(e.cliente || 'Sin cliente')}</span>${e.presupuestoNumero ? `<span class="tag">REF ${esc(e.presupuestoNumero)}</span>` : (CLASE_TAG[e.clase] || '')}</div>
+        <div class="l1">${dot ? `<i class="wdot" style="background:${dot}"></i>` : ''}<strong class="num">${esc(e.numero || '—')}</strong><span class="clip">${esc(e.cliente || 'Sin cliente')}</span>${e.presupuestoNumero ? `<span class="tag">REF ${esc(e.presupuestoNumero)}</span>` : (CLASE_TAG[e.clase] || '')}</div>
         <div class="l2"><span class="clip">${sub}</span>${ESTADO_TAG[e.estado] || ''}</div>
         ${e.descripcion ? `<div class="l2"><span class="clip">${esc(e.descripcion)}</span></div>` : ''}
       </a>
@@ -86,56 +86,101 @@ export async function viewMyJobs() {
 
 // ---------------------------------------------------------------- Planificación (jefe)
 
-let planWeek = weekStart();
+const monthOf = (iso) => iso.slice(0, 8) + '01';
+let planMonth = monthOf(today());
+let planDay = today();
+// Un color por trabajador (en el orden de la lista de trabajadores).
+const WORKER_COLORS = ['#1F5FA0', '#1E7A3C', '#C2410C', '#7C3AED', '#0E7490', '#BE185D', '#A16207', '#475569'];
+
+function addMonths(iso, n) {
+  const [y, m] = iso.split('-').map(Number);
+  return new Date(y, m - 1 + n, 1).toLocaleDateString('sv-SE');
+}
 
 export async function viewPlan() {
   const $v = $view();
-  const desde = planWeek;
-  const hasta = addDays(desde, 6);
+  const first = planMonth;
+  const gridStart = weekStart(new Date(first + 'T12:00'));
+  const days = Array.from({ length: 42 }, (_, i) => addDays(gridStart, i));
+  const monthName = new Date(first + 'T12:00').toLocaleDateString('es-ES', { month: 'long', year: 'numeric' });
   const head = `
     <div class="page-head">
       <h1>Planificación</h1>
       <button type="button" class="primary small" id="new-job">Nuevo trabajo</button>
-    </div>
-    <div class="weeknav">
-      <button type="button" class="small" data-w="-7" aria-label="Semana anterior">‹</button>
-      <span>${esc(fmtDate(desde))} – ${esc(fmtDate(hasta))}</span>
-      <button type="button" class="small" data-w="7" aria-label="Semana siguiente">›</button>
-      ${desde !== weekStart() ? '<button type="button" class="small link" data-w="0">Esta semana</button>' : ''}
     </div>`;
-  const bind = () => {
-    $v.querySelector('#new-job').onclick = () => { location.hash = '#/asignar'; };
-    $v.querySelectorAll('[data-w]').forEach((b) => {
-      b.onclick = () => { planWeek = b.dataset.w === '0' ? weekStart() : addDays(planWeek, Number(b.dataset.w)); viewPlan(); };
-    });
-  };
+  const bindHead = () => { $v.querySelector('#new-job').onclick = () => { location.hash = '#/asignar/nuevo/' + planDay; }; };
   $v.innerHTML = head + skel;
-  bind();
+  bindHead();
   let list;
   let ws;
   try {
-    [ws, list] = await Promise.all([activeWorkers(), call('listEntries', { filter: { desde, hasta } })]);
+    [ws, list] = await Promise.all([activeWorkers(), call('listEntries', { filter: { desde: days[0], hasta: days[41] } })]);
   } catch (err) {
     $v.innerHTML = head + errorBox(err.message);
-    bind();
+    bindHead();
     return;
   }
   if (!isCurrent('planificar')) return;
   list.forEach((e) => entryCache.set(e.id, e));
-  const days = Array.from({ length: 7 }, (_, i) => addDays(desde, i));
+  const color = new Map(ws.map((w, i) => [w.id, WORKER_COLORS[i % WORKER_COLORS.length]]));
+  const colorOf = (e) => color.get(e.trabajadorId) || '#8A929C';
+  const byDay = new Map();
+  list.forEach((e) => { if (!byDay.has(e.fecha)) byDay.set(e.fecha, []); byDay.get(e.fecha).push(e); });
+  byDay.forEach((l) => l.sort((a, b) => (a.trabajador + a.numero).localeCompare(b.trabajador + b.numero, 'es')));
   const t = today();
-  $v.innerHTML = head + days.map((d) => {
-    const dayList = list.filter((e) => e.fecha === d)
-      .sort((a, b) => (a.trabajador + a.numero).localeCompare(b.trabajador + b.numero, 'es'));
-    const weekend = [5, 6].includes(days.indexOf(d));
-    if (!dayList.length && weekend) return '';
-    return `
-      <div class="gt"><span>${esc(fmtDate(d))}${d === t ? ' · hoy' : ''}</span><span class="num">${dayList.length || ''}</span></div>
-      <div class="g">${dayList.length ? `<ul class="entries">${dayList.map((e) => jobItem(e, { showWorker: true })).join('')}</ul>`
-        : `<button type="button" class="rowbtn" data-day="${d}">Sin trabajos · Añadir</button>`}</div>`;
-  }).join('') + `<p class="muted small">${ws.length} ${ws.length === 1 ? 'persona' : 'personas'} en el equipo. Los trabajos asignados aparecen en «Mis trabajos» de cada uno.</p>`;
-  bind();
-  $v.querySelectorAll('[data-day]').forEach((b) => { b.onclick = () => { location.hash = '#/asignar/nuevo/' + b.dataset.day; }; });
+
+  const dots = (l) => {
+    if (!l || !l.length) return '<span class="dots"></span>';
+    const shown = l.length > 3 ? l.slice(0, 2) : l;
+    return `<span class="dots">${shown.map((e) => `<i style="background:${colorOf(e)}"></i>`).join('')}${l.length > 3 ? '<i class="more">+</i>' : ''}</span>`;
+  };
+
+  const render = () => {
+    const dayList = byDay.get(planDay) || [];
+    $v.innerHTML = head + `
+      <div class="plan">
+        <section class="cal card">
+          <div class="cal-head">
+            <button type="button" class="small" data-m="-1" aria-label="Mes anterior">‹</button>
+            <strong>${esc(monthName.charAt(0).toUpperCase() + monthName.slice(1))}</strong>
+            <button type="button" class="small" data-m="1" aria-label="Mes siguiente">›</button>
+            ${first !== monthOf(t) ? '<button type="button" class="small link" data-m="0">Hoy</button>' : ''}
+          </div>
+          <div class="cal-grid" role="grid">
+            ${['L', 'M', 'X', 'J', 'V', 'S', 'D'].map((d) => `<span class="cal-dow">${d}</span>`).join('')}
+            ${days.map((d) => {
+              const l = byDay.get(d);
+              const cls = [d.slice(0, 7) !== first.slice(0, 7) ? 'out' : '', d === t ? 'today' : '', d === planDay ? 'sel' : ''].filter(Boolean).join(' ');
+              return `<button type="button" class="cal-day ${cls}" data-day="${d}" aria-label="${esc(fmtDate(d))}, ${l ? l.length : 0} trabajos"><span class="n">${Number(d.slice(8))}</span>${dots(l)}</button>`;
+            }).join('')}
+          </div>
+          ${ws.length > 1 ? `<div class="cal-legend">${ws.map((w) => `<span><i style="background:${color.get(w.id)}"></i>${esc(w.nombre)}</span>`).join('')}</div>` : ''}
+        </section>
+        <section class="day">
+          <div class="gt"><span>${esc(fmtDate(planDay))}${planDay === t ? ' · hoy' : ''}</span><span class="num">${dayList.length || ''}</span></div>
+          <div class="g">
+            ${dayList.length ? `<ul class="entries">${dayList.map((e) => jobItem(e, { showWorker: true, dot: colorOf(e) })).join('')}</ul>`
+              : '<div class="empty"><p>No hay trabajos este día.</p></div>'}
+            <button type="button" class="rowbtn" id="add-day">+ Añadir trabajo este día</button>
+          </div>
+        </section>
+      </div>`;
+    bindHead();
+    $v.querySelectorAll('[data-day]').forEach((b) => {
+      b.onclick = () => {
+        planDay = b.dataset.day;
+        if (monthOf(planDay) !== planMonth) { planMonth = monthOf(planDay); viewPlan(); } else render();
+      };
+    });
+    $v.querySelectorAll('[data-m]').forEach((b) => {
+      b.onclick = () => {
+        if (b.dataset.m === '0') { planMonth = monthOf(t); planDay = t; } else { planMonth = addMonths(planMonth, Number(b.dataset.m)); planDay = planMonth; }
+        viewPlan();
+      };
+    });
+    $v.querySelector('#add-day').onclick = () => { location.hash = '#/asignar/nuevo/' + planDay; };
+  };
+  render();
 }
 
 // ---------------------------------------------------------------- Nuevo trabajo / editar asignación
@@ -240,7 +285,8 @@ export async function viewAssign(arg, arg2, arg3) {
       const saved = await call('assignEntry', { entry });
       entryCache.set(saved.id, saved);
       toast(editId ? 'Trabajo cambiado' : `Asignado a ${saved.trabajador}`, 'ok');
-      planWeek = weekStart(new Date(saved.fecha + 'T12:00'));
+      planDay = saved.fecha;
+      planMonth = monthOf(saved.fecha);
       location.hash = pptoId ? '#/presupuesto/' + encodeURIComponent(pptoId) : '#/planificar';
     } catch (err) {
       btn.disabled = false;

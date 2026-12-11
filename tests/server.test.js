@@ -126,3 +126,24 @@ test('exportar a CSV e importar en otra base de datos', () => {
     console.log = quiet;
   }
 });
+
+test('sirve la app en / y la API en /api (misma web para Cloudflare Access)', async () => {
+  const s = await boot(tmpDb());
+  try {
+    const home = await fetch(s.url);
+    assert.strictEqual(home.status, 200);
+    assert.match(home.headers.get('content-type'), /text\/html/);
+    assert.match(await home.text(), /<html/i);
+    assert.strictEqual(await (await fetch(s.url + 'config.js')).text(), "export const API_URL = '/api';\n");
+    assert.match((await fetch(s.url + 'sw.js')).headers.get('content-type'), /javascript/);
+    assert.strictEqual((await fetch(s.url + '..%2f..%2fpackage.json')).status, 404);
+    assert.strictEqual((await fetch(s.url + 'no-existe.js')).status, 404);
+    assert.deepStrictEqual(await (await fetch(s.url + 'api/health')).json(), { ok: true, app: 'partio' });
+    const api = await fetch(s.url + 'api', { method: 'POST', body: JSON.stringify({ action: 'workers' }) });
+    assert.strictEqual((await api.json()).data.length, 1);
+    const other = await fetch(s.url + 'otra', { method: 'POST', body: '{}' });
+    assert.strictEqual(other.status, 404);
+  } finally {
+    await s.stop();
+  }
+});

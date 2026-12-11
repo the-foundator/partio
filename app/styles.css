@@ -195,6 +195,9 @@ body:has(.actionbar) .view { padding-bottom: calc(var(--nav-h) + env(safe-area-i
 .empty a { font-weight: 700; }
 .toast { position: fixed; left: 50%; bottom: calc(var(--nav-h) + var(--s2) + env(safe-area-inset-bottom)); transform: translateX(-50%); background: var(--text); color: #fff; padding: 12px var(--s2); border-radius: var(--r-ctl); max-width: calc(100vw - 32px); z-index: 5; font-size: 15px; font-weight: 700; box-shadow: 0 4px 16px rgba(0,0,0,.16); }
 .toast.ok { background: var(--ok); }
+.toast:has(.toast-btn) { display: flex; align-items: center; gap: 12px; padding: 8px 8px 8px var(--s2); }
+.toast-btn { flex: none; min-height: 36px; padding: 0 12px; border: 0; border-radius: var(--r-ctl); background: #fff; color: var(--ok); font: inherit; font-size: 15px; font-weight: 700; white-space: nowrap; cursor: pointer; }
+.toast-btn:disabled { opacity: .8; cursor: default; }
 .toast.error { background: var(--err); }
 body:has(.actionbar) .toast { bottom: calc(var(--nav-h) + 80px + env(safe-area-inset-bottom)); }
 
@@ -303,6 +306,17 @@ a.r { color: inherit; }
 .tabs a { min-width: 64px; }
 .tabs a:first-child { margin-left: auto; } .tabs a:last-child { margin-right: auto; }
 
+/* ---- Inicio (oficina): dos columnas en ordenador, una en tablet y móvil */
+.home { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 var(--s3); }
+@media (min-width: 900px) { .home { grid-template-columns: minmax(0, 1fr) minmax(0, 320px); } }
+.home-total { display: flex; align-items: baseline; gap: var(--s1); padding: var(--s2); }
+.home-total strong { font-size: 30px; line-height: 1.1; }
+.home-bill { padding: 12px var(--s2) 4px; border-top: 1px solid var(--line); }
+.home-bill .l1, .home-bill .l2 { display: flex; align-items: center; gap: var(--s1); }
+.home-bill .l1 .amt { margin-left: auto; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.home-bill .l2 { font-size: 15px; }
+.home-bill .l2 button.link { margin-left: auto; min-height: 40px; font-size: 15px; }
+
 /* ---- Ordenador: modo Oficina con barra lateral */
 @media (min-width: 1024px) {
   :root { --side: 216px; }
@@ -314,6 +328,7 @@ a.r { color: inherit; }
   .tabs a.active { background: var(--accent-bg); }
   .tabs a[data-tab="ajustes"] { margin-top: auto; }
   body.admin .tabs a[data-tab="planificar"] { margin-top: 28px; position: relative; }
+  body.admin .tabs a[data-tab="inicio"] { margin-bottom: var(--s1); }
   body.admin .tabs a[data-tab="planificar"]::before { content: 'Oficina'; position: absolute; top: -20px; left: 12px; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); }
   body:has(.tabs:not([hidden])) .view { margin-left: max(var(--side), calc((100vw - 880px + var(--side)) / 2)); max-width: 880px; }
   body:has(.actionbar) .view { padding-bottom: 0; }

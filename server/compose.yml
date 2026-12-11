@@ -1,0 +1,54 @@
+# Partio en el servidor del taller.
+#   cd server && cp .env.example .env   (y rellenar)
+#   docker compose up -d --build
+name: partio
+
+services:
+  api:
+    build:
+      context: ..
+      dockerfile: server/Dockerfile
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - ./data:/data
+      - ./backups:/backups
+    ports:
+      - "127.0.0.1:${PARTIO_PORT:-8080}:8080" # solo para pruebas en el propio servidor; desde fuera se entra por el túnel
+    logging:
+      driver: local
+      options: { max-size: "10m", max-file: "5" }
+
+  # Cloudflare Tunnel: publica api.partio.es sin abrir puertos en el router.
+  # En Cloudflare Zero Trust > Networks > Tunnels: hostname api.partio.es -> http://api:8080
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      - TUNNEL_TOKEN=${TUNNEL_TOKEN}
+    depends_on: [api]
+    logging:
+      driver: local
+      options: { max-size: "10m", max-file: "3" }
+
+  # Sube la carpeta de copias a Cloudflare R2 y al servidor de casa cada 15 minutos.
+  # Cada destino es opcional: solo se usa si está configurado en .env.
+  offsite:
+    image: rclone/rclone:latest
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - ./backups:/backups:ro
+      - ./keys:/keys:ro
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        while true; do
+          if [ -n "$$RCLONE_CONFIG_R2_TYPE" ]; then rclone sync /backups "r2:$$R2_BUCKET/partio" || echo "R2: copia fallida"; fi
+          if [ -n "$$RCLONE_CONFIG_HOME_TYPE" ]; then rclone sync /backups "home:$$HOME_PATH" || echo "Casa: copia fallida"; fi
+          sleep 900
+        done
+    logging:
+      driver: local
+      options: { max-size: "10m", max-file: "3" }

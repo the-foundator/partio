@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const { createBackend } = require('./gas-mock');
+const { createBackend, SQLITE } = require('./gas-mock');
 
 function fakeHolded(req) {
   if (req.headers.Authorization !== 'Bearer buena') return [401, { message: 'Unauthorized' }];
@@ -17,7 +17,7 @@ function adminLogin(post) {
   return post({ action: 'login', workerId: id, pin: '1234' }).data;
 }
 
-test('lista de partes con filtros y migración de estados antiguos', () => {
+test('lista de partes con filtros y migración de estados antiguos', { skip: SQLITE && 'solo Apps Script' }, () => {
   const { post, sheets } = createBackend();
   const admin = adminLogin(post);
   for (const [id, fecha, estado] of [['a', '2026-12-01', 'por_hacer'], ['b', '2026-12-05', 'por_firmar'], ['c', '2026-12-10', 'por_firmar']]) {
@@ -32,7 +32,7 @@ test('lista de partes con filtros y migración de estados antiguos', () => {
   assert.strictEqual(post({ action: 'listEntries', token: admin.token, filter: { estado: 'hecho' } }).data.length, 1);
 });
 
-test('Holded: clave y trabajos desde presupuestos', () => {
+test('Holded: clave y trabajos desde presupuestos', { skip: SQLITE && 'solo Apps Script' }, () => {
   const { post, fetches, props } = createBackend({ holded: fakeHolded });
   const admin = adminLogin(post);
   assert.deepStrictEqual(post({ action: 'holdedStatus', token: admin.token }).data, { configured: false });

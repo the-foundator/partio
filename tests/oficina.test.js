@@ -1,7 +1,7 @@
 // Fase 1: clientes y trabajos asignados desde la oficina.
 const test = require('node:test');
 const assert = require('node:assert');
-const { createBackend } = require('./gas-mock');
+const { createBackend, SQLITE } = require('./gas-mock');
 const { FIRMA } = require('./helpers');
 
 function setupUsers() {
@@ -66,7 +66,7 @@ test('el jefe asigna un trabajo y el trabajador lo rellena y lo hace firmar', ()
   assert.strictEqual(post({ action: 'assignEntry', token: admin.token, entry: { id: a.id, trabajadorId: joanId, fecha: '2026-12-17', clienteId: c.id } }).ok, false);
 });
 
-test('se añade la pestaña Clientes a una hoja antigua', () => {
+test('se añade la pestaña Clientes a una hoja antigua', { skip: SQLITE && 'solo Apps Script' }, () => {
   const { post, admin, sheets } = setupUsers();
   delete sheets.Clientes;
   assert.ok(post({ action: 'saveClient', token: admin.token, client: { nombre: 'Nuevo' } }).ok);

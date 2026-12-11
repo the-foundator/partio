@@ -1,0 +1,4 @@
+# La imagen del servidor solo necesita Code.gs y server/*.js.
+*
+!backend/Code.gs
+!server/*.js

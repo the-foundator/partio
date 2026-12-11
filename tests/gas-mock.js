@@ -4,7 +4,15 @@ const path = require('path');
 const crypto = require('crypto');
 const vm = require('vm');
 
+/** PARTIO_BACKEND=sqlite ejecuta los mismos tests con server/runtime.js (SQLite en memoria). */
+const SQLITE = process.env.PARTIO_BACKEND === 'sqlite';
+
 function createBackend({ holded } = {}) {
+  if (SQLITE) {
+    const rt = require('../server/runtime').createRuntime();
+    rt.setup();
+    return { post: rt.post, runtime: rt, sheets: null, fetches: [], props: null };
+  }
   const fetches = [];
   const props = {};
   const cache = {};
@@ -72,4 +80,4 @@ function createBackend({ holded } = {}) {
   return { post, sheets, fetches, props };
 }
 
-module.exports = { createBackend };
+module.exports = { createBackend, SQLITE };

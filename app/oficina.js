@@ -20,7 +20,7 @@ async function activeWorkers() {
   return workersCache;
 }
 
-function jobItem(e, { showWorker = false, dot = '' } = {}) {
+export function jobItem(e, { showWorker = false, dot = '' } = {}) {
   // En la planificación, un trabajo por hacer se abre para cambiarlo (día, trabajador…).
   const href = `#/${e.estado === 'por_hacer' ? (showWorker ? 'asignar' : 'editar') : 'parte'}/${encodeURIComponent(e.id)}`;
   const sub = [e.tipo, showWorker ? e.trabajador : '', e.direccion].filter(Boolean).map(esc).join(' · ');

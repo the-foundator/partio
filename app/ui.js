@@ -23,12 +23,25 @@ export function hoursBetween(a, b) {
 }
 
 let toastTimer;
-export function toast(msg, kind = '') {
+/** Aviso abajo. Con `action` ({ label, run(button) }) lleva un botón y se queda más tiempo. */
+export function toast(msg, kind = '', action = null) {
   $toast.textContent = msg;
   $toast.className = 'toast ' + kind;
+  if (action) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'toast-btn';
+    btn.textContent = action.label;
+    btn.onclick = async () => {
+      clearTimeout(toastTimer);
+      await action.run(btn);
+      toastTimer = setTimeout(() => { $toast.hidden = true; }, 3500);
+    };
+    $toast.appendChild(btn);
+  }
   $toast.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { $toast.hidden = true; }, 3500);
+  toastTimer = setTimeout(() => { $toast.hidden = true; }, action ? 15000 : 3500);
 }
 
 export function weekStart(d = new Date()) {

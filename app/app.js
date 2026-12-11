@@ -2,6 +2,7 @@ import { call, store, login, logout, fetchWorkers, fetchConfig, flushQueue } fro
 import { viewAllParts, viewSummary, viewJobs, viewBilling, renderAdminSettings } from './admin.js';
 import { viewBudgets, viewBudget, viewPrint } from './presupuestos.js';
 import { viewInvoices, viewInvoice, viewInvoicePrint } from './facturas.js';
+import { viewHome } from './inicio.js';
 import { viewMyJobs, viewPlan, viewAssign, viewClients, viewClient } from './oficina.js';
 import { viewPartForm, viewPart, viewMyParts, onSynced } from './parte.js';
 import { esc, toast } from './ui.js';
@@ -37,9 +38,9 @@ async function sync({ quiet = true } = {}) {
 const routes = {
   login: viewLogin, nuevo: () => viewPartForm(), editar: viewPartForm, parte: viewPart, partes: viewMyParts,
   ajustes: viewSettings, todos: viewAllParts, resumen: viewSummary, trabajos: viewJobs, facturacion: viewBilling,
-  hoy: viewMyJobs, presupuestos: viewBudgets, presupuesto: viewBudget, imprimir: (kind, a2, a3) => (kind === 'factura' ? viewInvoicePrint(decodeURIComponent(a2 || '')) : viewPrint(kind, a2, a3)), facturas: viewInvoices, factura: viewInvoice, planificar: viewPlan, asignar: viewAssign, clientes: viewClients, cliente: viewClient
+  hoy: viewMyJobs, inicio: viewHome, presupuestos: viewBudgets, presupuesto: viewBudget, imprimir: (kind, a2, a3) => (kind === 'factura' ? viewInvoicePrint(decodeURIComponent(a2 || '')) : viewPrint(kind, a2, a3)), facturas: viewInvoices, factura: viewInvoice, planificar: viewPlan, asignar: viewAssign, clientes: viewClients, cliente: viewClient
 };
-const ADMIN_ROUTES = ['todos', 'resumen', 'trabajos', 'facturacion', 'planificar', 'asignar', 'clientes', 'cliente', 'presupuestos', 'presupuesto', 'imprimir', 'facturas', 'factura'];
+const ADMIN_ROUTES = ['inicio', 'todos', 'resumen', 'trabajos', 'facturacion', 'planificar', 'asignar', 'clientes', 'cliente', 'presupuestos', 'presupuesto', 'imprimir', 'facturas', 'factura'];
 const TAB_OF = { editar: 'nuevo', parte: 'partes', asignar: 'planificar', cliente: 'clientes', presupuesto: 'presupuestos', imprimir: 'presupuestos', factura: 'facturas' };
 
 function route() {
@@ -54,7 +55,8 @@ function route() {
   $tabs.hidden = false;
   $tabs.querySelectorAll('[data-admin]').forEach((a) => { a.hidden = !isAdmin; });
   $user.textContent = session.user.nombre;
-  let key = routes[name] && name !== 'login' ? name : 'hoy';
+  const home = isAdmin ? 'inicio' : 'hoy';
+  let key = routes[name] && name !== 'login' ? name : home;
   if (ADMIN_ROUTES.includes(key) && !isAdmin) key = 'hoy';
   document.body.classList.toggle('admin', isAdmin);
   $tabs.querySelectorAll('a').forEach((a) => a.classList.toggle('active', a.dataset.tab === (TAB_OF[key] || key)));
@@ -105,7 +107,7 @@ async function viewLogin() {
       try {
         await login(workerId, $pin.value);
         localStorage.setItem('partio.lastWorker', workerId);
-        navigate('#/hoy');
+        navigate(store.session()?.user.rol === 'admin' ? '#/inicio' : '#/hoy');
         fetchConfig().catch(() => {});
         sync();
       } catch (err) {

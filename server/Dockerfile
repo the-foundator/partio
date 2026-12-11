@@ -9,6 +9,9 @@ ENV TZ=Europe/Madrid \
 WORKDIR /app
 COPY backend/Code.gs backend/Code.gs
 COPY server/*.js server/
+COPY app/ app/
+# Versión nueva de la caché en cada construcción, para que las tablets descarguen la app actualizada.
+RUN sed -i "s/const VERSION = '[^']*'/const VERSION = 'partio-$(date +%Y%m%d%H%M%S)'/" app/sw.js && rm -f app/config.js
 RUN mkdir -p /data /backups && chown node:node /data /backups
 USER node
 EXPOSE 8080

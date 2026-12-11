@@ -1,6 +1,6 @@
 # Servidor propio de Partio
 
-Sustituye a Google Apps Script + Sheets por un servidor en el taller. La app sigue en GitHub Pages; solo cambia la dirección de la API (`PARTIO_API_URL`).
+Sustituye a Google Apps Script + Sheets por un servidor propio. Sirve la app en `https://partio.es` y la API en `https://partio.es/api`, las dos detrás de Cloudflare Access (solo entran los correos de la lista). GitHub Pages sigue publicando la versión con Apps Script hasta el cambio.
 
 - **Misma lógica:** `runtime.js` ejecuta `backend/Code.gs` sin cambios dentro de Node. Las llamadas a la hoja (`getRange`, `setValues`, `deleteRow`...) se guardan en SQLite: una tabla por pestaña, una columna por columna. Un arreglo en Code.gs vale para los dos backends.
 - **Una transacción por petición:** si una acción falla, no queda nada a medias.
@@ -31,9 +31,20 @@ Al arrancar sin datos se crea el usuario **Administrador con PIN 1234**: cámbia
 ## Cloudflare Tunnel
 
 1. Cloudflare > Zero Trust > Networks > Tunnels > **Create a tunnel** > Cloudflared. Nombre: `partio`.
-2. Copia el token (lo que va después de `--token`) en `TUNNEL_TOKEN` de `/opt/partio/server/.env`.
-3. En **Public hostnames**: subdominio `api`, dominio `partio.es`, servicio `HTTP` y URL `api:8080`.
-4. `cd /opt/partio/server && sudo docker compose up -d`. Prueba: `https://api.partio.es/health` devuelve `{"ok":true,"app":"partio"}`.
+2. Copia el token (lo que va después de `--token`) en `TUNNEL_TOKEN` de `/opt/partio/server/.env` y vuelve a ejecutar `install.sh`.
+3. En **Public hostnames**: dominio `partio.es` (sin subdominio), servicio `HTTP`, URL `api:8080`.
+4. Prueba: `https://partio.es/api/health` devuelve `{"ok":true,"app":"partio"}`.
+
+## Cloudflare Access (pantalla de entrada)
+
+Solo los correos de la lista llegan a la app y a la API: el resto ve la pantalla de Cloudflare y nunca llega al servidor.
+
+1. Zero Trust > Settings > Authentication: deja **One-time PIN** (código por correo).
+2. Zero Trust > Access > Applications > **Add an application** > Self-hosted. Dominio `partio.es` (ruta vacía: cubre la app y `/api`). Duración de la sesión: **1 month**.
+3. Política **Allow**, regla **Emails**: los correos autorizados.
+4. Prueba en una ventana privada: `https://partio.es` pide el correo y el código.
+
+Cuando la sesión de Access caduca, la app no pierde nada: los partes se quedan en la cola del dispositivo, aparece «Volver a entrar», y al recargar se pide el código otra vez. El PIN de la app sigue siendo la segunda llave: cambia el PIN 1234 del Administrador al entrar por primera vez.
 
 ## Copias de seguridad
 
@@ -57,10 +68,10 @@ sudo docker compose start api
 
 Con el mismo `TOKEN_SECRET` y los mismos trabajadores, las sesiones abiertas siguen valiendo.
 
-## Cambiar la app al servidor nuevo
+## Cambiar al servidor nuevo
 
-1. Comprueba que `https://api.partio.es/health` responde.
-2. En GitHub > Settings > Secrets and variables > Actions > Variables, cambia `PARTIO_API_URL` a `https://api.partio.es/`.
-3. Lanza el workflow "Publicar en GitHub Pages". La versión del service worker cambia sola y las tablets cogen la dirección nueva al abrir la app.
+1. Comprueba que `https://partio.es` pide la entrada de Access y luego abre Partio.
+2. En cada tablet y ordenador: envía los partes pendientes en la app antigua, abre `https://partio.es`, instálala (Añadir a pantalla de inicio) y entra con el PIN.
+3. Cuando nadie use la dirección antigua, GitHub Pages puede redirigir a partio.es.
 
-Para volver atrás, se pone de nuevo la URL de Apps Script y se relanza el workflow.
+Para volver atrás basta con seguir usando la dirección antigua (Apps Script), que no cambia.

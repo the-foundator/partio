@@ -12,13 +12,25 @@ const $tabs = document.getElementById('tabs');
 const $user = document.getElementById('user-name');
 const $sync = document.getElementById('sync-status');
 
+// Cloudflare Access (servidor propio): al caducar su sesión hay que recargar para volver a entrar.
+let accessExpired = false;
+
 function updateSyncBadge() {
   const n = store.queue().length;
   const offline = navigator.onLine === false;
   const pend = n === 1 ? '1 parte por enviar' : `${n} partes por enviar`;
-  $sync.hidden = n === 0 && !offline;
-  $sync.textContent = offline ? (n ? `Sin conexión · ${pend}` : 'Sin conexión') : pend;
+  $sync.hidden = n === 0 && !offline && !accessExpired;
+  $sync.textContent = accessExpired ? (n ? `Volver a entrar · ${pend}` : 'Volver a entrar')
+    : offline ? (n ? `Sin conexión · ${pend}` : 'Sin conexión') : pend;
+  $sync.classList.toggle('sync-action', accessExpired);
 }
+window.addEventListener('partio:access', () => {
+  if (accessExpired) return;
+  accessExpired = true;
+  updateSyncBadge();
+  toast('Tu acceso a Partio ha caducado. Los partes siguen guardados en este dispositivo.', 'error', { label: 'Volver a entrar', run: () => location.reload() });
+});
+$sync.addEventListener('click', () => { if (accessExpired) location.reload(); });
 window.addEventListener('online', () => { updateSyncBadge(); sync({ quiet: false }); });
 window.addEventListener('offline', updateSyncBadge);
 // Botón «Reintentar» de los mensajes de error: vuelve a cargar la pantalla actual.

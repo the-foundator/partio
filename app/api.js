@@ -1,4 +1,4 @@
-// Comunicación con el backend de Apps Script y cola sin conexión.
+// Comunicación con el backend (Apps Script o el servidor propio) y cola sin conexión.
 import { API_URL } from './config.js';
 
 const KEY = {
@@ -39,24 +39,39 @@ export const store = {
 export async function call(action, params = {}) {
   if (!API_URL) throw new ApiError('Falta configurar la dirección del servidor (config.js)', 'config');
   const session = store.session();
+  // Servidor propio (misma web): Cloudflare Access protege la app y la API. Si su sesión caduca,
+  // la respuesta es una redirección a su página de entrada en vez de JSON.
+  const sameOrigin = new URL(API_URL, location.href).origin === location.origin;
   let res;
   try {
     // text/plain evita la petición previa de CORS, que Apps Script no admite.
     res = await fetch(API_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify({ action, token: session?.token, ...params })
+      body: JSON.stringify({ action, token: session?.token, ...params }),
+      credentials: 'same-origin',
+      redirect: sameOrigin ? 'manual' : 'follow'
     });
   } catch {
     throw new ApiError('Sin conexión', 'offline');
   }
+  if (sameOrigin && (res.type === 'opaqueredirect' || res.status === 401 || res.status === 403)) throw accessExpired();
   let body;
-  try { body = await res.json(); } catch { throw new ApiError('Respuesta no válida del servidor', 'server'); }
+  try { body = await res.json(); } catch {
+    if (sameOrigin && res.redirected) throw accessExpired();
+    throw new ApiError('Respuesta no válida del servidor', 'server');
+  }
   if (!body.ok) {
     if (body.code === 'auth') store.setSession(null);
     throw new ApiError(body.error || 'Error', body.code);
   }
   return body.data;
+}
+
+/** Avisa a la app (app.js muestra «Volver a entrar») y devuelve el error para la cola. */
+function accessExpired() {
+  window.dispatchEvent(new CustomEvent('partio:access'));
+  return new ApiError('Tu acceso a Partio ha caducado. Vuelve a entrar.', 'access');
 }
 
 export async function fetchWorkers() {
@@ -111,7 +126,7 @@ async function doFlush() {
       store.setEntries([saved, ...store.entries().filter((e) => e.id !== saved.id)]);
       result.sent++;
     } catch (err) {
-      if (err.code === 'offline' || err.code === 'auth' || err.code === 'config') break;
+      if (err.code === 'offline' || err.code === 'auth' || err.code === 'config' || err.code === 'access') break;
       // Error de validación: se queda en la cola marcado, para que el trabajador lo corrija.
       store.setQueue(store.queue().map((e) => (e.id === entry.id ? { ...e, _error: err.message } : e)));
       result.failed.push({ id: entry.id, error: err.message });

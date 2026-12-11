@@ -11,9 +11,18 @@ const DB_PATH = process.env.DB_PATH || path.join(__dirname, 'data', 'partio.db')
 const ORIGINS = (process.env.ALLOWED_ORIGINS || 'https://partio.es,https://www.partio.es,https://the-foundator.github.io')
   .split(',').map((s) => s.trim()).filter(Boolean);
 const BACKUP_DIR = process.env.BACKUP_DIR || ''; // vacío = sin copias (tests)
+// La app (carpeta app/) se sirve desde aquí en partio.es, con la API en /api: así Cloudflare Access
+// protege las dos con una sola entrada y la app llama a la API sin CORS ni cookies de otro dominio.
+const APP_DIR = process.env.APP_DIR === undefined ? path.join(__dirname, '..', 'app') : process.env.APP_DIR;
+const TYPES = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml',
+  '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.ico': 'image/x-icon', '.woff2': 'font/woff2'
+};
 const MAX_BODY = 2 * 1024 * 1024; // firmas de hasta 48 KB y listas de materiales: sobra
 
-function start({ port = PORT, dbPath = DB_PATH, backupDir = BACKUP_DIR, log = console.log } = {}) {
+function start({ port = PORT, dbPath = DB_PATH, backupDir = BACKUP_DIR, appDir = APP_DIR, log = console.log } = {}) {
+  appDir = appDir && fs.existsSync(path.join(appDir, 'index.html')) ? path.resolve(appDir) : '';
   if (dbPath !== ':memory:') fs.mkdirSync(path.dirname(dbPath), { recursive: true });
   const rt = createRuntime({ dbPath, log });
   // Para que las sesiones abiertas en Apps Script sigan valiendo tras el cambio.
@@ -36,17 +45,36 @@ function start({ port = PORT, dbPath = DB_PATH, backupDir = BACKUP_DIR, log = co
     res.end(JSON.stringify(obj));
   };
 
+  const serveApp = (pathname, res) => {
+    const headers = { 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin' };
+    if (pathname === '/config.js') {
+      res.writeHead(200, { ...headers, 'Content-Type': TYPES['.js'] });
+      return res.end("export const API_URL = '/api';\n");
+    }
+    const file = path.normalize(path.join(appDir, pathname === '/' ? 'index.html' : pathname));
+    if (!file.startsWith(appDir + path.sep)) return send(res, 404, { ok: false, error: 'No encontrado' });
+    fs.readFile(file, (err, data) => {
+      if (err) return send(res, 404, { ok: false, error: 'No encontrado' });
+      res.writeHead(200, { ...headers, 'Content-Type': TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream' });
+      res.end(data);
+    });
+  };
+
   const server = http.createServer((req, res) => {
     cors(req, res);
     if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
-    if (req.method === 'GET') {
-      if (req.url === '/' || req.url === '/health') {
+    let pathname;
+    try { pathname = decodeURIComponent(new URL(req.url, 'http://x').pathname); } catch { return send(res, 400, { ok: false, error: 'Dirección no válida' }); }
+    if (req.method === 'GET' || req.method === 'HEAD') {
+      if (pathname === '/health' || pathname === '/api/health' || (pathname === '/' && !appDir)) {
         try { rt.db.prepare('SELECT 1').get(); } catch { return send(res, 503, { ok: false }); }
         return send(res, 200, { ok: true, app: 'partio' });
       }
+      if (appDir) return serveApp(pathname, res);
       return send(res, 404, { ok: false, error: 'No encontrado' });
     }
     if (req.method !== 'POST') return send(res, 405, { ok: false, error: 'Método no permitido' });
+    if (!['/', '/api', '/api/'].includes(pathname)) return send(res, 404, { ok: false, error: 'No encontrado' });
 
     const chunks = [];
     let size = 0;

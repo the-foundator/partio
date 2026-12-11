@@ -61,6 +61,8 @@ function importAll(dir, rt, force) {
       if (!file) { console.log(`${name}: sin fichero, se deja como está`); continue; }
       const [header, ...rows] = parseCsv(fs.readFileSync(file, 'utf8').replace(/^﻿/, ''));
       const idx = cols.map((c) => header.indexOf(c));
+      const missing = cols.filter((c, i) => idx[i] < 0);
+      if (missing.length) console.log(`${name}: AVISO, columnas que no están en el CSV y quedan vacías: ${missing.join(', ')}`);
       rt.db.exec(`DELETE FROM "${key}"`);
       const ins = rt.db.prepare(`INSERT INTO "${key}" (${cols.map((c) => `"${c}"`).join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`);
       let n = 0;

@@ -36,13 +36,25 @@ if [ ! -f .env ]; then
   chmod 600 .env
   read -r -p "Token del túnel de Cloudflare (Enter para dejarlo para luego): " token < /dev/tty || token=""
   if [ -n "$token" ]; then sed -i "s|^TUNNEL_TOKEN=.*|TUNNEL_TOKEN=$token|" .env; fi
+  # Si el 8080 ya lo usa otro servicio de este servidor, busca un puerto libre.
+  port=8080
+  while ss -ltnH "sport = :$port" | grep -q .; do port=$((port + 1)); done
+  sed -i "s|^PARTIO_PORT=.*|PARTIO_PORT=$port|" .env
 fi
+# Puerto local para comprobar la API (otro si el 8080 ya está ocupado en este servidor).
+PARTIO_PORT=$(grep -s "^PARTIO_PORT=" .env | cut -d= -f2 || true)
+export PARTIO_PORT=${PARTIO_PORT:-8080}
 
 echo "== Arrancando"
-docker compose up -d --build
+if grep -q "^TUNNEL_TOKEN=." .env; then
+  docker compose up -d --build
+else
+  echo "(sin token del túnel: cloudflared no arranca hasta que lo pongas en .env y vuelvas a ejecutar este script)"
+  docker compose up -d --build api offsite
+fi
 for i in $(seq 1 30); do
-  if curl -fsS http://127.0.0.1:8080/health >/dev/null 2>&1; then
-    echo "== Partio funciona: $(curl -fsS http://127.0.0.1:8080/health)"
+  if curl -fsS http://127.0.0.1:${PARTIO_PORT:-8080}/health >/dev/null 2>&1; then
+    echo "== Partio funciona: $(curl -fsS http://127.0.0.1:${PARTIO_PORT:-8080}/health)"
     docker compose ps
     exit 0
   fi

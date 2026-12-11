@@ -14,7 +14,7 @@ services:
       - ./data:/data
       - ./backups:/backups
     ports:
-      - "127.0.0.1:8080:8080" # solo para pruebas en el propio servidor; desde fuera se entra por el túnel
+      - "127.0.0.1:${PARTIO_PORT:-8080}:8080" # solo para pruebas en el propio servidor; desde fuera se entra por el túnel
     logging:
       driver: local
       options: { max-size: "10m", max-file: "5" }

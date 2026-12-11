@@ -308,14 +308,24 @@ a.r { color: inherit; }
 
 /* ---- Inicio (oficina): dos columnas en ordenador, una en tablet y móvil */
 .home { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 var(--s3); }
-@media (min-width: 900px) { .home { grid-template-columns: minmax(0, 1fr) minmax(0, 320px); } }
-.home-total { display: flex; align-items: baseline; gap: var(--s1); padding: var(--s2); }
+@media (min-width: 900px) { .home { grid-template-columns: minmax(0, 1fr) minmax(0, 360px); } }
+.home-head { justify-content: flex-start; align-items: baseline; }
+.home-total { display: flex; align-items: baseline; gap: 12px; padding: var(--s2); border-bottom: 1px solid var(--line); }
+.home-total + .hrow { border-top: 0; }
 .home-total strong { font-size: 30px; line-height: 1.1; }
-.home-bill { padding: 12px var(--s2) 4px; border-top: 1px solid var(--line); }
-.home-bill .l1, .home-bill .l2 { display: flex; align-items: center; gap: var(--s1); }
-.home-bill .l1 .amt { margin-left: auto; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.home-bill .l2 { font-size: 15px; }
-.home-bill .l2 button.link { margin-left: auto; min-height: 40px; font-size: 15px; }
+.hrow { display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 12px var(--s2); border-top: 1px solid var(--line); color: inherit; text-decoration: none; }
+.g > .hrow:first-child { border-top: 0; }
+a.hrow:active { background: var(--bg); }
+.hrow .hl { flex: 1; min-width: 0; display: grid; gap: 4px; line-height: 1.3; }
+.hrow .hn { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hrow .hn b { margin-right: var(--s1); }
+.hrow .hs { font-size: 15px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hrow > .tag { flex: none; align-self: flex-start; margin-top: 1px; }
+.hrow .amt { flex: none; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.hrow .hend { flex: none; display: flex; align-items: center; gap: 12px; }
+button.soft { min-height: 36px; padding: 0 12px; border: 0; border-radius: var(--r-ctl); background: #EEF0F3; color: var(--accent); font-size: 15px; font-weight: 400; white-space: nowrap; }
+button.soft:hover { background: #E4E7EB; }
+button.soft:disabled { opacity: .6; }
 
 /* ---- Ordenador: modo Oficina con barra lateral */
 @media (min-width: 1024px) {

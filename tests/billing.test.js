@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const { createBackend } = require('./gas-mock');
+const { createBackend, SQLITE } = require('./gas-mock');
 const { FIRMA } = require('./helpers');
 
 function fakeHolded() {
@@ -49,7 +49,7 @@ function setup() {
   return { ...b, h, admin, job, add };
 }
 
-test('añade los partes firmados a la factura creada desde el presupuesto', () => {
+test('añade los partes firmados a la factura creada desde el presupuesto', { skip: SQLITE && 'solo Apps Script' }, () => {
   const { post, h, admin, job, add } = setup();
   const pa = add('a', '2026-12-10', 2, 'hecho', { desplazamiento: 'mas50', materiales: [{ nombre: 'Gas R32', sitio: 'Escoda', precio: 45 }] });
   add('b', '2026-12-12', 1.5);
@@ -98,7 +98,7 @@ test('añade los partes firmados a la factura creada desde el presupuesto', () =
   assert.strictEqual(h.invoices[r4.data.invoiceId].lines.length, 1);
 });
 
-test('marcar como facturadas a mano (exportación)', () => {
+test('marcar como facturadas a mano (exportación)', { skip: SQLITE && 'solo Apps Script' }, () => {
   const { post, admin, job, add } = setup();
   add('a', '2026-12-10', 2);
   assert.strictEqual(post({ action: 'markBilled', token: admin.token, trabajoId: job.id, entryIds: ['a'] }).ok, false);
@@ -107,7 +107,7 @@ test('marcar como facturadas a mano (exportación)', () => {
   assert.strictEqual(e.facturaHolded, 'F260031');
 });
 
-test('trabajo sin Holded no se puede enviar', () => {
+test('trabajo sin Holded no se puede enviar', { skip: SQLITE && 'solo Apps Script' }, () => {
   const { post, admin } = setup();
   const j = post({ action: 'saveJob', token: admin.token, job: { nombre: 'Manual', cliente: 'Casa' } }).data;
   post({ action: 'saveEntry', token: admin.token, entry: { id: 'z', trabajoId: j.id, fecha: '2026-12-10', horas: 1, estado: 'hecho', firma: FIRMA } });

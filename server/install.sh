@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Instala o actualiza Partio en el servidor del taller (Ubuntu o Debian).
+# Primera vez:  curl -fsSL https://raw.githubusercontent.com/the-foundator/partio/main/server/install.sh | sudo bash
+# Actualizar:   sudo /opt/partio/server/install.sh
+set -euo pipefail
+
+DIR=/opt/partio
+REPO=https://github.com/the-foundator/partio.git
+
+if [ "$(id -u)" -ne 0 ]; then echo "Ejecuta con sudo."; exit 1; fi
+
+if ! command -v docker >/dev/null 2>&1; then
+  echo "== Instalando Docker"
+  curl -fsSL https://get.docker.com | sh
+fi
+if ! command -v git >/dev/null 2>&1; then apt-get update -qq && apt-get install -y -qq git; fi
+
+# Actualizaciones de seguridad automáticas del sistema.
+if command -v apt-get >/dev/null 2>&1 && ! dpkg -s unattended-upgrades >/dev/null 2>&1; then
+  apt-get install -y -qq unattended-upgrades && dpkg-reconfigure -f noninteractive unattended-upgrades || true
+fi
+
+if [ -d "$DIR/.git" ]; then
+  echo "== Actualizando el código"
+  git -C "$DIR" pull --ff-only
+else
+  echo "== Descargando Partio en $DIR"
+  git clone "$REPO" "$DIR"
+fi
+
+cd "$DIR/server"
+mkdir -p data backups keys
+chown -R 1000:1000 data backups # usuario "node" dentro del contenedor
+if [ ! -f .env ]; then
+  cp .env.example .env
+  chmod 600 .env
+  read -r -p "Token del túnel de Cloudflare (Enter para dejarlo para luego): " token < /dev/tty || token=""
+  if [ -n "$token" ]; then sed -i "s|^TUNNEL_TOKEN=.*|TUNNEL_TOKEN=$token|" .env; fi
+fi
+
+echo "== Arrancando"
+docker compose up -d --build
+for i in $(seq 1 30); do
+  if curl -fsS http://127.0.0.1:8080/health >/dev/null 2>&1; then
+    echo "== Partio funciona: $(curl -fsS http://127.0.0.1:8080/health)"
+    docker compose ps
+    exit 0
+  fi
+  sleep 2
+done
+echo "La API no responde. Revisa: docker compose -f $DIR/server/compose.yml logs api"
+exit 1

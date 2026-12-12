@@ -89,6 +89,9 @@ export function viewPartForm(editId) {
         </div>
         <div class="r"><span class="rl">Desplazamiento</span></div>
         <div class="r help">${seg('desplazamiento', despOpts)}</div>
+        <div class="r" id="ndesp-row" hidden><span class="rl">Nº de desplazamientos</span>
+          <span class="stepper"><button type="button" data-dstep="-1" aria-label="Menos">−</button><input type="number" name="desplazamientos" min="1" max="99" step="1" inputmode="numeric" value="1" aria-label="Número de desplazamientos"><button type="button" data-dstep="1" aria-label="Más">+</button></span>
+        </div>
       </div>
 
       <div class="gt"><span>Materiales</span><span class="num" id="mat-sum"></span></div>
@@ -121,6 +124,7 @@ export function viewPartForm(editId) {
   fields.trabajoId.value = otherClient ? '__otro' : (e.trabajoId || '');
   fields.tipo.value = e.tipo || cfg.workTypes[0];
   fields.desplazamiento.value = e.desplazamiento || '';
+  fields.desplazamientos.value = Number(e.desplazamientos) > 0 ? Number(e.desplazamientos) : 1;
   for (const k of ['cliente', 'fecha', 'horas', 'tipo', 'direccion', 'descripcion', 'notas', 'desplazamiento']) {
     if (e[k] != null && e[k] !== '' && !(k === 'horas' && !Number(e[k]))) fields[k].value = e[k];
   }
@@ -152,6 +156,7 @@ export function viewPartForm(editId) {
   const collect = () => ({
     horas: Number(String(fields.horas.value).replace(',', '.')) || 0,
     desplazamiento: fields.desplazamiento.value,
+    desplazamientos: fields.desplazamiento.value ? Math.min(99, Math.max(1, Math.round(Number(fields.desplazamientos.value) || 1))) : 0,
     materiales: materiales.filter((m) => String(m.nombre).trim() || Number(m.precio)).map((m) => ({
       nombre: String(m.nombre || '').trim(), sitio: String(m.sitio || '').trim(), precio: Number(String(m.precio).replace(',', '.')) || 0
     }))
@@ -162,9 +167,10 @@ export function viewPartForm(editId) {
     f.querySelector('#totals').innerHTML = `
       <div class="r"><span class="rl">Materiales</span><span class="amt">${eur(t.importeMateriales)}</span></div>
       <div class="r"><span class="rl">Horas <span class="muted">${String(c.horas).replace('.', ',')} × ${eur(t.precioHora)}</span></span><span class="amt">${eur(t.importeHoras)}</span></div>
-      <div class="r"><span class="rl">Desplazamiento</span><span class="amt">${eur(t.importeDesplazamiento)}</span></div>
+      <div class="r"><span class="rl">Desplazamiento${t.numDesplazamientos ? ` <span class="muted">${t.numDesplazamientos} × ${eur(t.precioDesplazamiento)}</span>` : ''}</span><span class="amt">${eur(t.importeDesplazamiento)}</span></div>
       <div class="r total"><span class="rl">Total <span class="muted">sin IVA</span></span><span class="amt">${eur(t.total)}</span></div>`;
     f.querySelector('#grand').textContent = eur(t.total);
+    f.querySelector('#ndesp-row').hidden = !c.desplazamiento;
     f.querySelector('#mat-sum').textContent = t.importeMateriales ? eur(t.importeMateriales) : '';
   };
   fields.horas.oninput = drawTotals;
@@ -176,6 +182,14 @@ export function viewPartForm(editId) {
       drawTotals();
     };
   });
+  f.querySelectorAll('[data-dstep]').forEach((b) => {
+    b.onclick = () => {
+      const cur = Math.round(Number(fields.desplazamientos.value) || 1);
+      fields.desplazamientos.value = Math.min(99, Math.max(1, cur + Number(b.dataset.dstep)));
+      drawTotals();
+    };
+  });
+  fields.desplazamientos.oninput = drawTotals;
   renderMats();
   drawTotals();
 
@@ -230,7 +244,7 @@ export function viewPartForm(editId) {
       cliente: jobId === '__otro' ? fields.cliente.value.trim() : (job ? job.cliente : ''),
       fecha: fields.fecha.value, horas: c.horas, tipo: fields.tipo.value,
       direccion: fields.direccion.value.trim(), lat: coords ? coords.lat : null, lng: coords ? coords.lng : null,
-      descripcion: fields.descripcion.value.trim(), materiales: c.materiales, desplazamiento: c.desplazamiento,
+      descripcion: fields.descripcion.value.trim(), materiales: c.materiales, desplazamiento: c.desplazamiento, desplazamientos: c.desplazamientos,
       notas: fields.notas.value.trim(),
       numero: editing ? editing.numero : '', trabajador: editing ? editing.trabajador : store.session().user.nombre,
       trabajadorId: editing ? editing.trabajadorId : store.session().user.id
@@ -295,7 +309,7 @@ export async function viewPart(id) {
       <div class="g">
         ${t.materiales.map((m) => `<div class="r"><span class="rl">${esc(m.nombre)}${m.sitio ? `<span class="sub2">${esc(m.sitio)}</span>` : ''}</span><span class="amt">${eur(m.precio)}</span></div>`).join('') || '<div class="r"><span class="rl muted">Sin materiales</span><span class="amt">0,00 €</span></div>'}
         <div class="r"><span class="rl">Horas trabajadas <span class="muted">${String(e.horas || 0).replace('.', ',')} h × ${eur(t.precioHora)}</span></span><span class="amt">${eur(t.importeHoras)}</span></div>
-        <div class="r"><span class="rl">Desplazamiento <span class="muted">${desp ? esc(desp.label.toLowerCase()) : 'no'}</span></span><span class="amt">${eur(t.importeDesplazamiento)}</span></div>
+        <div class="r"><span class="rl">Desplazamiento <span class="muted">${desp ? esc(desp.label.toLowerCase()) + (t.numDesplazamientos > 1 ? ` · ${t.numDesplazamientos} × ${eur(t.precioDesplazamiento)}` : '') : 'no'}</span></span><span class="amt">${eur(t.importeDesplazamiento)}</span></div>
         <div class="r total"><span class="rl">Total <span class="muted">sin IVA</span></span><span class="amt">${eur(t.total)}</span></div>
       </div>
 
@@ -310,6 +324,9 @@ export async function viewPart(id) {
 
       <div class="g">
         ${!signed ? '<button type="button" class="rowbtn" id="edit">Editar parte</button>' : ''}
+        ${isAdmin && !queued && (e.estado === 'hecho' || e.estado === 'por_firmar') ? (e.presupuestoId
+          ? `<a class="rowbtn" href="#/presupuesto/${encodeURIComponent(e.presupuestoId)}">Se factura con el presupuesto ${esc(e.presupuestoNumero || '')} ›</a>`
+          : `<a class="rowbtn" href="#/factura/nueva/partes/${encodeURIComponent(e.id)}">Facturar este parte${signed ? '' : ' (sin firma)'} ›</a>`) : ''}
         ${signed && isAdmin && e.estado === 'hecho' ? '<button type="button" class="rowbtn danger" id="reopen">Reabrir y quitar la firma</button>' : ''}
         <button type="button" class="rowbtn" id="back">Volver</button>
       </div>

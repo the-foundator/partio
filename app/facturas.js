@@ -84,7 +84,7 @@ function renderPending(p) {
       <div class="g"><ul class="entries">${g.list.map((e) => `
         <li><a href="#/parte/${encodeURIComponent(e.id)}">
           <div class="l1"><strong class="num">${esc(e.numero)}</strong><span class="clip">${esc(fmtDate(e.fecha))} · ${esc(e.trabajador)}</span><span class="amt">${eur(e.total)}</span></div>
-          <div class="l2"><span class="clip">${fmtHours(e.horas)} · ${esc(e.descripcion || e.tipo || '')}</span></div>
+          <div class="l2"><span class="clip">${fmtHours(e.horas)} · ${esc(e.descripcion || e.tipo || '')}</span>${e.estado === 'por_firmar' ? '<span class="tag">Sin firmar</span>' : ''}</div>
         </a></li>`).join('')}</ul>
         <a class="rowbtn" href="#/factura/nueva/partes/${g.list.map((e) => encodeURIComponent(e.id)).join(',')}">Facturar ${g.list.length === 1 ? 'este parte' : `estos ${g.list.length} partes`} ›</a>
       </div>`);
@@ -153,7 +153,14 @@ export async function viewNewInvoice(arg, kind, ids) {
   let clienteId = '';
   try {
     prev = await load();
-    if (!prev) clients = await call('listClients');
+    if (!prev) {
+      clients = await call('listClients');
+      // Parte con el cliente escrito a mano: si hay una ficha con ese nombre, se elige sola.
+      const norm = (x) => String(x || '').trim().toLowerCase();
+      const names = new Set((req.entryIds || []).map((id) => norm(entryCache.get(id)?.cliente)).filter(Boolean));
+      const match = names.size === 1 ? clients.filter((c) => c.activo && names.has(norm(c.nombre))) : [];
+      if (match.length === 1) { clienteId = match[0].id; prev = await load(clienteId); }
+    }
   } catch (err) {
     $v.innerHTML = '<h1>Nueva factura</h1>' + errorBox(err.message);
     return;

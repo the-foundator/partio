@@ -334,7 +334,7 @@ function billingLines(entries, cfg) {
     const ref = `Parte Nº ${e.numero} · ${dEs(e.fecha)}`;
     lines.push({ name: `${e.tipo || 'Mantenimiento'} · ${ref}`, description: [e.descripcion, e.direccion, 'Técnico: ' + e.trabajador].filter(Boolean).join('\n'), units: Number(e.horas), price: t.precioHora });
     const d = e.desplazamiento && cfg.desplazamientos[e.desplazamiento];
-    if (d) lines.push({ name: `Desplazamiento (${d.label.toLowerCase()}) · ${ref}`, description: '', units: 1, price: t.importeDesplazamiento });
+    if (d) lines.push({ name: `Desplazamiento (${d.label.toLowerCase()}) · ${ref}`, description: '', units: t.numDesplazamientos, price: t.precioDesplazamiento });
     for (const m of t.materiales) lines.push({ name: `${m.nombre} · ${ref}`, description: m.sitio ? 'Comprado en ' + m.sitio : '', units: 1, price: Number(m.precio) });
   }
   return lines;

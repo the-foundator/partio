@@ -23,7 +23,7 @@ var SHEETS = {
       'facturaHolded', 'creado', 'modificado',
       'numero', 'desplazamiento', 'precioHora', 'importeHoras', 'importeDesplazamiento', 'importeMateriales',
       'total', 'firma', 'firmante', 'firmadoEn',
-      'clienteId', 'clase', 'telefono', 'asignadoPor', 'presupuestoId', 'presupuestoNumero']
+      'clienteId', 'clase', 'telefono', 'asignadoPor', 'presupuestoId', 'presupuestoNumero', 'desplazamientos']
   },
   budgets: {
     name: 'Presupuestos',
@@ -63,6 +63,8 @@ var DESPLAZAMIENTOS = {
 };
 /** Estados del parte: por_hacer (borrador), por_firmar (guardado), hecho (firmado), facturado. */
 var ESTADOS = ['por_hacer', 'por_firmar', 'hecho', 'facturado'];
+/** Máximo de desplazamientos en un parte (cada uno se cobra al precio elegido). */
+var MAX_DESPLAZAMIENTOS = 99;
 var LEGACY_ESTADOS = { pendiente: 'por_firmar', aprobada: 'hecho', facturada: 'facturado' };
 var MAX_FIRMA = 48000;
 
@@ -195,6 +197,8 @@ var ACTIONS = {
     if (estado !== 'por_hacer' && !(horas > 0)) throw new AppError('Faltan las horas trabajadas');
     var desplazamiento = String(e.desplazamiento || '');
     if (desplazamiento && !DESPLAZAMIENTOS[desplazamiento]) throw new AppError('Desplazamiento no válido');
+    var numDesp = desplazamiento ? numDesplazamientos_(e.desplazamientos) : 0;
+    if (numDesp < 0) throw new AppError('Número de desplazamientos no válido (de 1 a ' + MAX_DESPLAZAMIENTOS + ')');
     var materiales = parseMaterials_(e.materiales);
     var firma = '';
     if (estado === 'hecho') {
@@ -218,7 +222,7 @@ var ACTIONS = {
       var job = e.trabajoId ? findById_('jobs', e.trabajoId) : null;
       var now = new Date().toISOString();
       var importeHoras = round2_(horas * PRECIO_HORA);
-      var importeDesp = desplazamiento ? DESPLAZAMIENTOS[desplazamiento].precio : 0;
+      var importeDesp = desplazamiento ? round2_(DESPLAZAMIENTOS[desplazamiento].precio * numDesp) : 0;
       var importeMat = round2_(materiales.reduce(function (s, m) { return s + m.precio; }, 0));
       var row = {
         id: e.id,
@@ -244,6 +248,7 @@ var ACTIONS = {
         modificado: now,
         numero: existing && existing.obj.numero ? existing.obj.numero : nextNumero_(),
         desplazamiento: desplazamiento,
+        desplazamientos: numDesp,
         precioHora: PRECIO_HORA,
         importeHoras: importeHoras,
         importeDesplazamiento: importeDesp,
@@ -574,7 +579,7 @@ var ACTIONS = {
   /** Lo que queda por facturar: partes terminados, presupuestos cerrados y anticipos sin facturar. */
   billingPending: { admin: true, fn: function () {
     var entries = readAll_('entries').map(cleanEntry_)
-      .filter(function (e) { return e.estado === 'hecho' && !e.presupuestoId; })
+      .filter(function (e) { return (e.estado === 'hecho' || e.estado === 'por_firmar') && !e.presupuestoId; })
       .sort(function (a, b) { return (a.fecha + a.numero).localeCompare(b.fecha + b.numero); });
     var invoices = readAll_('invoices').map(cleanInvoice_);
     var orders = ordersByBudget_();
@@ -950,8 +955,8 @@ function invoiceItems_(entries, req) {
       lines.push({
         name: 'Desplazamiento (' + DESPLAZAMIENTOS[e.desplazamiento].label.toLowerCase() + ') · ' + ref,
         type: 'service',
-        units: 1,
-        price: Number(e.importeDesplazamiento) || DESPLAZAMIENTOS[e.desplazamiento].precio,
+        units: e.desplazamientos,
+        price: precioDesplazamiento_(e),
         taxes: taxes
       });
     }
@@ -1014,6 +1019,20 @@ function markEntries_(ids, factura) {
     if (want[r[0]]) { r[iE] = 'facturado'; r[iF] = factura; r[iM] = now; }
   });
   range.setNumberFormat('@').setValues(values);
+}
+
+/** Número de desplazamientos pedido: vacío = 1; -1 si no es válido. */
+function numDesplazamientos_(v) {
+  if (v === undefined || v === null || v === '') return 1;
+  var n = Number(v);
+  return n === Math.floor(n) && n >= 1 && n <= MAX_DESPLAZAMIENTOS ? n : -1;
+}
+
+/** Precio de un desplazamiento del parte (el guardado, por si las tarifas cambian después). */
+function precioDesplazamiento_(e) {
+  var n = Number(e.desplazamientos) || 1;
+  if (Number(e.importeDesplazamiento)) return round2_(Number(e.importeDesplazamiento) / n);
+  return DESPLAZAMIENTOS[e.desplazamiento] ? DESPLAZAMIENTOS[e.desplazamiento].precio : 0;
 }
 
 function round2_(n) {
@@ -1259,10 +1278,12 @@ function cleanEntry_(e, withFirma) {
     // Partes antiguos sin importes: se calculan con las tarifas actuales.
     out.precioHora = PRECIO_HORA;
     out.importeHoras = round2_(out.horas * PRECIO_HORA);
-    out.importeDesplazamiento = out.desplazamiento && DESPLAZAMIENTOS[out.desplazamiento] ? DESPLAZAMIENTOS[out.desplazamiento].precio : 0;
+    out.importeDesplazamiento = out.desplazamiento && DESPLAZAMIENTOS[out.desplazamiento] ? DESPLAZAMIENTOS[out.desplazamiento].precio * (Number(out.desplazamientos) || 1) : 0;
     out.importeMateriales = round2_(out.materialesLista.reduce(function (s, m) { return s + m.precio; }, 0));
     out.total = round2_(out.importeHoras + out.importeDesplazamiento + out.importeMateriales);
   }
+  // Partes anteriores al número de desplazamientos: uno si había desplazamiento.
+  out.desplazamientos = out.desplazamiento ? (Number(out.desplazamientos) > 0 ? Number(out.desplazamientos) : 1) : 0;
   out.clase = out.clase || 'parte';
   out.firmado = !!(e.firma || e.firmadoEn);
   if (!withFirma) delete out.firma;
@@ -1370,7 +1391,8 @@ function buildInvoice_(req) {
     if (!entries.length) throw new AppError('Elige al menos un parte');
     entries.forEach(function (e) {
       if (e.estado === 'facturado') throw new AppError('El parte ' + e.numero + ' ya está facturado');
-      if (e.estado !== 'hecho') throw new AppError('El parte ' + e.numero + ' aún no está firmado por el cliente');
+      // Se puede facturar firmado o guardado sin firma (el jefe decide); un borrador aún no tiene horas.
+      if (e.estado !== 'hecho' && e.estado !== 'por_firmar') throw new AppError('El parte ' + e.numero + ' aún es un borrador: guárdalo antes de facturarlo');
       if (e.presupuestoId) throw new AppError('El parte ' + e.numero + ' es de un presupuesto: se factura con el presupuesto');
     });
     var clientIds = entries.map(function (e) { return e.clienteId; }).filter(String);
@@ -1379,7 +1401,10 @@ function buildInvoice_(req) {
     entries.forEach(function (e) {
       var cuando = ' (parte ' + e.numero + ', ' + e.fecha.split('-').reverse().join('/') + ')';
       if (e.horas) lineas.push(line_(e.horas, 'Mano de obra' + (e.tipo ? ' · ' + e.tipo.toLowerCase() : '') + cuando + (e.descripcion ? ': ' + e.descripcion : ''), e.precioHora || PRECIO_HORA));
-      if (e.importeDesplazamiento) lineas.push(line_(1, 'Desplazamiento' + cuando, e.importeDesplazamiento));
+      if (e.importeDesplazamiento) {
+        var label = DESPLAZAMIENTOS[e.desplazamiento] ? ' (' + DESPLAZAMIENTOS[e.desplazamiento].label.toLowerCase() + ')' : '';
+        lineas.push(line_(e.desplazamientos || 1, (e.desplazamientos > 1 ? 'Desplazamientos' : 'Desplazamiento') + label + cuando, precioDesplazamiento_(e)));
+      }
       e.materialesLista.forEach(function (m) { if (m.nombre || m.precio) lineas.push(line_(1, m.nombre || 'Material', m.precio)); });
     });
     out.entryIds = entries.map(function (e) { return e.id; });
@@ -1434,9 +1459,10 @@ function unmarkEntries_(ids) {
   var iE = cols.indexOf('estado');
   var iF = cols.indexOf('facturaHolded');
   var iM = cols.indexOf('modificado');
+  var iS = cols.indexOf('firma');
   var now = new Date().toISOString();
   values.forEach(function (r) {
-    if (want[r[0]] && r[iE] === 'facturado') { r[iE] = 'hecho'; r[iF] = ''; r[iM] = now; }
+    if (want[r[0]] && r[iE] === 'facturado') { r[iE] = r[iS] ? 'hecho' : 'por_firmar'; r[iF] = ''; r[iM] = now; }
   });
   range.setNumberFormat('@').setValues(values);
 }

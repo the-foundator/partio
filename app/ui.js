@@ -82,7 +82,8 @@ export function partTotals(e, cfg) {
   const materiales = (e.materialesLista || e.materiales || []).filter?.((m) => m && (m.nombre || Number(m.precio))) || [];
   const importeHoras = r2(Number(e.horas || 0) * precioHora);
   const desp = e.desplazamiento && cfg.desplazamientos[e.desplazamiento];
-  const importeDesplazamiento = desp ? desp.precio : 0;
+  const numDesplazamientos = desp ? Math.max(1, Math.round(Number(e.desplazamientos) || 1)) : 0;
+  const importeDesplazamiento = desp ? r2(desp.precio * numDesplazamientos) : 0;
   const importeMateriales = r2(materiales.reduce((s, m) => s + (Number(String(m.precio).replace(',', '.')) || 0), 0));
-  return { precioHora, materiales, importeHoras, importeDesplazamiento, importeMateriales, total: r2(importeHoras + importeDesplazamiento + importeMateriales) };
+  return { precioHora, materiales, importeHoras, numDesplazamientos, precioDesplazamiento: desp ? desp.precio : 0, importeDesplazamiento, importeMateriales, total: r2(importeHoras + importeDesplazamiento + importeMateriales) };
 }

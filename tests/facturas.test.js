@@ -112,3 +112,46 @@ test('presupuesto: anticipo, factura final que lo descuenta y rectificación', (
   post({ action: 'rectifyInvoice', token: admin.token, id: fin.data.id, motivo: 'Cambio de precio' });
   assert.strictEqual(post({ action: 'getBudget', token: admin.token, id: b.id }).data.estado, 'cerrado');
 });
+
+test('se puede facturar un parte guardado sin firma, y la rectificativa lo deja por firmar', () => {
+  const ctx = setup();
+  const { post, admin, joan, joanId, client } = ctx;
+  const a = post({ action: 'assignEntry', token: admin.token, entry: { trabajadorId: joanId, fecha: '2027-01-08', clienteId: client.id, clase: 'parte' } }).data;
+  const borrador = post({ action: 'billingPending', token: admin.token }).data.partes;
+  assert.strictEqual(borrador.length, 0, 'un trabajo por hacer no se factura');
+  assert.match(post({ action: 'createInvoice', token: admin.token, dryRun: true, tipo: 'partes', entryIds: [a.id] }).error, /borrador/);
+  const r = post({ action: 'saveEntry', token: joan.token, entry: { id: a.id, fecha: '2027-01-08', horas: 1, cliente: a.cliente, estado: 'por_firmar' } });
+  assert.ok(r.ok, r.error);
+  const pend = post({ action: 'billingPending', token: admin.token }).data.partes;
+  assert.deepStrictEqual(pend.map((e) => e.estado), ['por_firmar']);
+  const f = post({ action: 'createInvoice', token: admin.token, tipo: 'partes', entryIds: [a.id], fecha: '2027-01-10' });
+  assert.ok(f.ok, f.error);
+  assert.strictEqual(f.data.base, 40);
+  assert.ok(post({ action: 'rectifyInvoice', token: admin.token, id: f.data.id, motivo: 'Prueba' }).ok);
+  assert.strictEqual(post({ action: 'getEntry', token: admin.token, id: a.id }).data.estado, 'por_firmar');
+});
+
+test('número de desplazamientos: se multiplica por el precio y sale en la factura', () => {
+  const ctx = setup();
+  const { post, admin, joan, joanId, client } = ctx;
+  const a = post({ action: 'assignEntry', token: admin.token, entry: { trabajadorId: joanId, fecha: '2027-01-08', clienteId: client.id, clase: 'sat' } }).data;
+  const base = { id: a.id, fecha: '2027-01-08', horas: 2, cliente: a.cliente, desplazamiento: 'mas50', estado: 'hecho', firma: FIRMA };
+  assert.match(post({ action: 'saveEntry', token: joan.token, entry: { ...base, desplazamientos: 0 } }).error, /desplazamientos/);
+  assert.match(post({ action: 'saveEntry', token: joan.token, entry: { ...base, desplazamientos: 1.5 } }).error, /desplazamientos/);
+  const r = post({ action: 'saveEntry', token: joan.token, entry: { ...base, desplazamientos: 3 } });
+  assert.ok(r.ok, r.error);
+  assert.deepStrictEqual([r.data.desplazamientos, r.data.importeDesplazamiento, r.data.total], [3, 90, 170]);
+  const prev = post({ action: 'createInvoice', token: admin.token, dryRun: true, tipo: 'partes', entryIds: [a.id] }).data;
+  const linea = prev.lineas.find((l) => /^Desplazamientos/.test(l.descripcion));
+  assert.deepStrictEqual([linea.cantidad, linea.precio, linea.importe], [3, 30, 90]);
+  assert.strictEqual(prev.base, 170);
+});
+
+test('partes antiguos sin número de desplazamientos cuentan uno', () => {
+  const ctx = setup();
+  const p = doneParte(ctx);
+  const { post, admin } = ctx;
+  assert.deepStrictEqual([p.desplazamientos, p.importeDesplazamiento], [1, 20]);
+  const sinDesp = post({ action: 'getEntry', token: admin.token, id: p.id }).data;
+  assert.strictEqual(sinDesp.desplazamientos, 1);
+});

@@ -155,3 +155,17 @@ test('partes antiguos sin número de desplazamientos cuentan uno', () => {
   const sinDesp = post({ action: 'getEntry', token: admin.token, id: p.id }).data;
   assert.strictEqual(sinDesp.desplazamientos, 1);
 });
+
+test('PDF del parte: DNI de quien firma y datos de la ficha del cliente', () => {
+  const ctx = setup();
+  const { post, admin, joan, joanId, client } = ctx;
+  const a = post({ action: 'assignEntry', token: admin.token, entry: { trabajadorId: joanId, fecha: '2027-01-08', clienteId: client.id, clase: 'sat' } }).data;
+  const r = post({ action: 'saveEntry', token: joan.token, entry: { id: a.id, fecha: '2027-01-08', horas: 1, cliente: a.cliente, estado: 'hecho', firma: FIRMA, firmante: 'Marta Soler', firmanteDni: ' 47123456x ' } });
+  assert.ok(r.ok, r.error);
+  const e = post({ action: 'getEntry', token: joan.token, id: a.id }).data;
+  assert.deepStrictEqual([e.firmante, e.firmanteDni, e.clienteNif, e.clienteDireccion], ['Marta Soler', '47123456X', 'B66587833', 'Pol. Les Arenelles, 43814 Vila-rodona']);
+  assert.ok(e.firmadoEn && e.firma);
+  post({ action: 'reopenEntries', token: admin.token, ids: [a.id] });
+  const back = post({ action: 'getEntry', token: admin.token, id: a.id }).data;
+  assert.deepStrictEqual([back.estado, back.firmante, back.firmanteDni], ['por_firmar', '', '']);
+});

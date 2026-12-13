@@ -23,7 +23,7 @@ var SHEETS = {
       'facturaHolded', 'creado', 'modificado',
       'numero', 'desplazamiento', 'precioHora', 'importeHoras', 'importeDesplazamiento', 'importeMateriales',
       'total', 'firma', 'firmante', 'firmadoEn',
-      'clienteId', 'clase', 'telefono', 'asignadoPor', 'presupuestoId', 'presupuestoNumero', 'desplazamientos']
+      'clienteId', 'clase', 'telefono', 'asignadoPor', 'presupuestoId', 'presupuestoNumero', 'desplazamientos', 'firmanteDni']
   },
   budgets: {
     name: 'Presupuestos',
@@ -256,6 +256,7 @@ var ACTIONS = {
         total: round2_(importeHoras + importeDesp + importeMat),
         firma: firma,
         firmante: estado === 'hecho' ? String(e.firmante || '').slice(0, 100) : '',
+        firmanteDni: estado === 'hecho' ? String(e.firmanteDni || '').trim().toUpperCase().slice(0, 20) : '',
         firmadoEn: estado === 'hecho' ? (existing && existing.obj.firma === firma && existing.obj.firmadoEn ? existing.obj.firmadoEn : now) : '',
         clienteId: existing ? existing.obj.clienteId : '',
         clase: existing && existing.obj.clase ? existing.obj.clase : 'parte',
@@ -274,7 +275,12 @@ var ACTIONS = {
     var f = findRow_('entries', req.id);
     if (!f) throw new AppError('Parte no encontrado');
     if (f.obj.trabajadorId !== user.id && user.rol !== 'admin') throw new AppError('No es tu parte');
-    return cleanEntry_(f.obj, true);
+    var out = cleanEntry_(f.obj, true);
+    // Datos de la ficha del cliente para la cabecera del PDF del parte.
+    var client = out.clienteId ? findById_('clients', out.clienteId) : null;
+    out.clienteNif = client ? String(client.nif || '') : '';
+    out.clienteDireccion = client ? String(client.direccion || '') : '';
+    return out;
   } },
 
   deleteEntry: { fn: function (req, user) {
@@ -721,6 +727,7 @@ var ACTIONS = {
           r[i('estado')] = 'por_firmar';
           r[i('firma')] = '';
           r[i('firmante')] = '';
+          r[i('firmanteDni')] = '';
           r[i('firmadoEn')] = '';
           r[i('modificado')] = now;
           changed++;

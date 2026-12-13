@@ -1,6 +1,7 @@
 // Partes de trabajo: formulario, documento para firmar y lista del técnico.
 import { call, store, queueEntry, flushQueue, fetchMyEntries, deleteEntry } from './api.js';
 import { esc, today, uuid, fmtHours, fmtDate, toast, weekStart, entryCache, eur, ESTADO_TAG, partTotals } from './ui.js';
+import { downloadPartPdf } from './parte-pdf.js';
 
 const $view = () => document.getElementById('view');
 let afterSync = () => {};
@@ -317,9 +318,10 @@ export async function viewPart(id) {
 
       <div class="gt">Firma del cliente</div>
       <div class="g">
-        ${signed ? `<div id="firma-img" class="sig"><div class="skel" style="width:60%"><i></i></div></div><div class="r"><span class="rl muted">${esc(e.firmante || 'Firmado')}</span><span class="muted">${e.firmadoEn ? esc(new Date(e.firmadoEn).toLocaleString('es-ES', { dateStyle: 'short', timeStyle: 'short' })) : ''}</span></div>`
+        ${signed ? `<div id="firma-img" class="sig"><div class="skel" style="width:60%"><i></i></div></div><div class="r"><span class="rl muted">${esc(e.firmante || 'Firmado')}${e.firmanteDni ? ` · DNI ${esc(e.firmanteDni)}` : ''}</span><span class="muted">${e.firmadoEn ? esc(new Date(e.firmadoEn).toLocaleString('es-ES', { dateStyle: 'short', timeStyle: 'short' })) : ''}</span></div>`
           : `<canvas id="pad" class="pad" aria-label="Firma aquí con el dedo"></canvas>
-             <div class="r"><input id="firmante" class="grow-in" placeholder="Nombre de quien firma (opcional)"><button type="button" class="link" id="clear">Borrar firma</button></div>`}
+             <div class="r"><input id="firmante" class="grow-in" autocomplete="off" placeholder="Nombre de quien firma (opcional)" aria-label="Nombre de quien firma"><button type="button" class="link" id="clear">Borrar firma</button></div>
+             <div class="r"><input id="firmante-dni" class="grow-in" autocomplete="off" autocapitalize="characters" maxlength="20" placeholder="DNI de quien firma (opcional)" aria-label="DNI de quien firma"></div>`}
       </div>
 
       <div class="g">
@@ -328,6 +330,7 @@ export async function viewPart(id) {
           ? `<a class="rowbtn" href="#/presupuesto/${encodeURIComponent(e.presupuestoId)}">Se factura con el presupuesto ${esc(e.presupuestoNumero || '')} ›</a>`
           : `<a class="rowbtn" href="#/factura/nueva/partes/${encodeURIComponent(e.id)}">Facturar este parte${signed ? '' : ' (sin firma)'} ›</a>`) : ''}
         ${signed && isAdmin && e.estado === 'hecho' ? '<button type="button" class="rowbtn danger" id="reopen">Reabrir y quitar la firma</button>' : ''}
+        <button type="button" class="rowbtn" id="pdf">Descargar PDF${signed ? '' : ' (sin firma)'}</button>
         <button type="button" class="rowbtn" id="back">Volver</button>
       </div>
 
@@ -335,6 +338,15 @@ export async function viewPart(id) {
     </article>`;
 
   $v.querySelector('#back').onclick = () => { if (history.length > 1) history.back(); else location.hash = '#/partes'; };
+  $v.querySelector('#pdf').onclick = async (ev) => {
+    const btn = ev.currentTarget;
+    const label = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = 'Generando…';
+    try { await downloadPartPdf(findEntry(id) || e); } catch (err) { toast(err.message, 'error'); }
+    btn.disabled = false;
+    btn.textContent = label;
+  };
   if (signed) {
     const $img = $v.querySelector('#firma-img');
     let firma = e.firma;
@@ -355,7 +367,7 @@ export async function viewPart(id) {
   $v.querySelector('#sign').onclick = async () => {
     if (pad.isEmpty()) return toast('Falta la firma del cliente', 'error');
     const firma = pad.toDataURL();
-    const entry = { ...stripLocal(e), estado: 'hecho', firma, firmante: $v.querySelector('#firmante').value.trim(), materiales: t.materiales };
+    const entry = { ...stripLocal(e), estado: 'hecho', firma, firmante: $v.querySelector('#firmante').value.trim(), firmanteDni: $v.querySelector('#firmante-dni').value.trim().toUpperCase(), materiales: t.materiales };
     $v.querySelector('#sign').disabled = true;
     const r = await saveLocal(entry);
     if (!r.ok) { $v.querySelector('#sign').disabled = false; return toast(r.error, 'error'); }

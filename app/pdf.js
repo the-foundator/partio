@@ -14,6 +14,15 @@ function loadScript(src) {
   return loaded[src];
 }
 
+/** En la app Android de la tablet la descarga normal no funciona: el PDF se pasa a la app, que lo abre. */
+function savePdf(pdf, filename) {
+  if (window.PartioTablet?.saveFile) {
+    window.PartioTablet.saveFile(filename, 'application/pdf', pdf.output('datauristring').split(',')[1]);
+  } else {
+    pdf.save(filename);
+  }
+}
+
 /** Genera un PDF A4 de la hoja y lo descarga (o lo abre en iPad/iPhone). */
 export async function downloadSheetPdf(sheet, filename) {
   await Promise.all([loadScript('vendor/html2canvas.min.js'), loadScript('vendor/jspdf.umd.min.js')]);
@@ -41,7 +50,7 @@ export async function downloadSheetPdf(sheet, filename) {
       const w = pageW * k;
       pdf.addImage(canvas.toDataURL('image/jpeg', 0.92), 'JPEG', (pageW - w) / 2, 0, w, (canvas.height / pxPerMm) * k);
       pdf.setProperties({ title: filename.replace(/\.pdf$/, ''), creator: 'Partio' });
-      pdf.save(filename);
+      savePdf(pdf, filename);
       return;
     }
     for (let i = 0; i < pages; i++) {
@@ -56,7 +65,7 @@ export async function downloadSheetPdf(sheet, filename) {
       pdf.addImage(part.toDataURL('image/jpeg', 0.92), 'JPEG', 0, 0, pageW, part.height / pxPerMm);
     }
     pdf.setProperties({ title: filename.replace(/\.pdf$/, ''), creator: 'Partio' });
-    pdf.save(filename);
+    savePdf(pdf, filename);
   } finally {
     holder.remove();
   }

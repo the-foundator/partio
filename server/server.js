@@ -19,9 +19,25 @@ const TYPES = {
   '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml',
   '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.ico': 'image/x-icon', '.woff2': 'font/woff2'
 };
+// Tablets con app Android: Cloudflare Access las deja pasar con una llave de servicio por tablet
+// y añade su JWT en Cf-Access-Jwt-Assertion. La API solo se alcanza por el túnel (el puerto escucha
+// en 127.0.0.1), así que la cabecera viene de Cloudflare. TABLET_SIN_OFICINA=1 niega las acciones de
+// administrador (facturas, ajustes...) cuando la petición llega con la llave de una tablet.
+const TABLET_SIN_OFICINA = /^(1|true|si|sí)$/i.test(process.env.TABLET_SIN_OFICINA || '');
 const MAX_BODY = 2 * 1024 * 1024; // firmas de hasta 48 KB y listas de materiales: sobra
 
-function start({ port = PORT, dbPath = DB_PATH, backupDir = BACKUP_DIR, appDir = APP_DIR, log = console.log } = {}) {
+/** Id de la llave de servicio (tablet) que trae la petición, o '' si es una persona con su correo. */
+function tabletId(req) {
+  const jwt = String(req.headers['cf-access-jwt-assertion'] || '');
+  const part = jwt.split('.')[1];
+  if (!part) return '';
+  try {
+    const p = JSON.parse(Buffer.from(part, 'base64url').toString('utf8'));
+    return !p.email && p.common_name ? String(p.common_name).replace(/\.access$/, '') : '';
+  } catch { return ''; }
+}
+
+function start({ port = PORT, dbPath = DB_PATH, backupDir = BACKUP_DIR, appDir = APP_DIR, log = console.log, tabletSinOficina = TABLET_SIN_OFICINA } = {}) {
   appDir = appDir && fs.existsSync(path.join(appDir, 'index.html')) ? path.resolve(appDir) : '';
   if (dbPath !== ':memory:') fs.mkdirSync(path.dirname(dbPath), { recursive: true });
   const rt = createRuntime({ dbPath, log });
@@ -89,14 +105,21 @@ function start({ port = PORT, dbPath = DB_PATH, backupDir = BACKUP_DIR, appDir =
       const body = Buffer.concat(chunks).toString('utf8');
       let action = '?';
       try { action = String(JSON.parse(body).action || '?'); } catch { /* doPost responde "Petición no válida" */ }
+      const tablet = tabletId(req);
+      const handler = Object.prototype.hasOwnProperty.call(rt.ctx.ACTIONS, action) ? rt.ctx.ACTIONS[action] : null;
       let out;
-      try {
-        out = rt.post(body);
-      } catch (err) {
-        console.error(err && err.stack || err);
-        out = { ok: false, error: 'Error del servidor' };
+      if (tablet && tabletSinOficina && handler && handler.admin) {
+        out = { ok: false, error: 'Esto solo se puede hacer desde el ordenador de la oficina', code: 'tablet' };
+      } else {
+        try {
+          out = rt.post(body);
+        } catch (err) {
+          console.error(err && err.stack || err);
+          out = { ok: false, error: 'Error del servidor' };
+        }
       }
-      log(`${new Date().toISOString()} ${action} ${out.ok ? 'ok' : 'error:' + (out.code || 'error')} ${Date.now() - t0}ms`);
+      const who = tablet ? ` tablet:${tablet.slice(0, 8)}` : '';
+      log(`${new Date().toISOString()} ${action}${who} ${out.ok ? 'ok' : 'error:' + (out.code || 'error')} ${Date.now() - t0}ms`);
       send(res, 200, out);
     });
   });

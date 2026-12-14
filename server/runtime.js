@@ -47,8 +47,14 @@ function createRuntime({ dbPath = ':memory:', codePath = CODE_PATH, log = () => 
   }
   db.exec('CREATE TABLE IF NOT EXISTS props (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
 
+  // CacheService (bloqueo tras PIN fallidos) se guarda en disco para que reiniciar no lo borre.
+  db.exec('CREATE TABLE IF NOT EXISTS cache (key TEXT PRIMARY KEY, value TEXT NOT NULL, exp INTEGER NOT NULL)');
+  db.prepare('DELETE FROM cache WHERE exp < ?').run(Date.now());
+
   const code = fs.readFileSync(codePath, 'utf8');
-  const cache = new Map();
+  const cache = new Map(db.prepare('SELECT key, value, exp FROM cache').all().map((r) => [r.key, { v: r.value, exp: r.exp }]));
+  // Se escriben al terminar la petición: un PIN incorrecto responde ok:false y su transacción se deshace.
+  const cacheWrites = new Map();
   const ctx = {
     console, JSON, Date, Math, Object, String, Number, Array,
     PropertiesService: {
@@ -61,8 +67,8 @@ function createRuntime({ dbPath = ':memory:', codePath = CODE_PATH, log = () => 
     CacheService: {
       getScriptCache: () => ({
         get: (k) => { const e = cache.get(k); if (!e || e.exp < Date.now()) { cache.delete(k); return null; } return e.v; },
-        put: (k, v, secs) => { cache.set(k, { v: String(v), exp: Date.now() + (secs || 600) * 1000 }); },
-        remove: (k) => { cache.delete(k); }
+        put: (k, v, secs) => { const e = { v: String(v), exp: Date.now() + (secs || 600) * 1000 }; cache.set(k, e); cacheWrites.set(k, e); },
+        remove: (k) => { cache.delete(k); cacheWrites.set(k, null); }
       })
     },
     // Node atiende una petición cada vez y cada una va en su propia transacción.
@@ -175,10 +181,20 @@ function createRuntime({ dbPath = ':memory:', codePath = CODE_PATH, log = () => 
       res = JSON.parse(ctx.doPost({ postData: { contents: typeof body === 'string' ? body : JSON.stringify(body) } }).text);
     } catch (err) {
       db.exec('ROLLBACK');
+      flushCache();
       throw err;
     }
     db.exec(res.ok ? 'COMMIT' : 'ROLLBACK');
+    flushCache();
     return res;
+  }
+
+  function flushCache() {
+    for (const [k, e] of cacheWrites) {
+      if (e) db.prepare('INSERT INTO cache (key, value, exp) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, exp = excluded.exp').run(k, e.v, e.exp);
+      else db.prepare('DELETE FROM cache WHERE key = ?').run(k);
+    }
+    cacheWrites.clear();
   }
 
   function setup() {

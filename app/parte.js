@@ -206,7 +206,7 @@ export function viewPartForm(editId) {
   const showHint = () => {
     const name = $cli.value.trim();
     $clear.hidden = !name;
-    $hint.textContent = picked ? '' : name ? 'Cliente nuevo: no está en la lista de clientes.' : '';
+    $hint.textContent = picked ? '' : name ? 'Cliente nuevo: al guardar el parte se añade a la lista de clientes.' : '';
   };
   const closeList = () => { $list.hidden = true; $cli.setAttribute('aria-expanded', 'false'); };
   const choose = (o) => {
@@ -223,7 +223,7 @@ export function viewPartForm(editId) {
     shown = (q ? all.filter((o) => norm(o.nombre + ' ' + o.sub).includes(q)) : all).slice(0, 8);
     $list.innerHTML = shown.length
       ? shown.map((o, i) => `<li role="option" data-i="${i}"><span class="clip">${esc(o.nombre)}</span>${o.sub ? `<small class="muted clip">${esc(o.sub)}</small>` : ''}</li>`).join('')
-      : `<li class="none muted">${all.length ? 'Ningún cliente coincide. Se guardará como cliente nuevo.' : 'Aún no hay clientes en la lista. Escribe el nombre.'}</li>`;
+      : `<li class="none muted">${all.length ? 'Ningún cliente coincide. Al guardar el parte se crea como cliente nuevo.' : 'Aún no hay clientes en la lista. Escribe el nombre y se creará al guardar.'}</li>`;
     $list.hidden = false;
     $cli.setAttribute('aria-expanded', 'true');
   };

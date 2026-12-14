@@ -97,7 +97,12 @@ function addMonths(iso, n) {
   return new Date(y, m - 1 + n, 1).toLocaleDateString('sv-SE');
 }
 
-export async function viewPlan() {
+/** Calendario de la app de tablet: el jefe ve la planificación de todos; el técnico, la suya. */
+export function viewCalendar() {
+  return viewPlan({ route: 'calendario', mine: store.session()?.user.rol !== 'admin' });
+}
+
+export async function viewPlan({ route = 'planificar', mine = false } = {}) {
   const $v = $view();
   const first = planMonth;
   const gridStart = weekStart(new Date(first + 'T12:00'));
@@ -105,25 +110,39 @@ export async function viewPlan() {
   const monthName = new Date(first + 'T12:00').toLocaleDateString('es-ES', { month: 'long', year: 'numeric' });
   const head = `
     <div class="page-head">
-      <h1>Planificación</h1>
-      <button type="button" class="primary small" id="new-job">Nuevo trabajo</button>
+      <h1>${route === 'calendario' ? 'Calendario' : 'Planificación'}</h1>
+      <button type="button" class="primary small" id="new-job">${mine ? 'Nuevo parte' : 'Nuevo trabajo'}</button>
     </div>`;
-  const bindHead = () => { $v.querySelector('#new-job').onclick = () => { location.hash = '#/asignar/nuevo/' + planDay; }; };
+  const bindHead = () => { $v.querySelector('#new-job').onclick = () => { location.hash = mine ? '#/nuevo' : '#/asignar/nuevo/' + planDay; }; };
   $v.innerHTML = head + skel;
   bindHead();
   let list;
   let ws;
-  try {
-    [ws, list] = await Promise.all([activeWorkers(), call('listEntries', { filter: { desde: days[0], hasta: days[41] } })]);
-  } catch (err) {
-    $v.innerHTML = head + errorBox(err.message);
-    bindHead();
-    return;
+  if (mine) {
+    // Técnico: sus partes y trabajos asignados (también sin conexión, con lo guardado en la tablet).
+    await flushQueue();
+    try {
+      await fetchMyEntries(days[0] < addDays(today(), -60) ? days[0] : addDays(today(), -60));
+    } catch (err) {
+      if (err.code !== 'offline') toast(err.message, 'error');
+    }
+    const queued = store.queue().map(({ _queuedAt, _error, ...e }) => ({ estado: 'por_firmar', ...e }));
+    const ids = new Set(queued.map((e) => e.id));
+    list = [...queued, ...store.entries().filter((e) => !ids.has(e.id))].filter((e) => e.fecha >= days[0] && e.fecha <= days[41]);
+    ws = [];
+  } else {
+    try {
+      [ws, list] = await Promise.all([activeWorkers(), call('listEntries', { filter: { desde: days[0], hasta: days[41] } })]);
+    } catch (err) {
+      $v.innerHTML = head + errorBox(err.message);
+      bindHead();
+      return;
+    }
   }
-  if (!isCurrent('planificar')) return;
+  if (!isCurrent(route)) return;
   list.forEach((e) => entryCache.set(e.id, e));
   const color = new Map(ws.map((w, i) => [w.id, WORKER_COLORS[i % WORKER_COLORS.length]]));
-  const colorOf = (e) => color.get(e.trabajadorId) || '#8A929C';
+  const colorOf = (e) => (mine ? '#1F5FA0' : color.get(e.trabajadorId) || '#8A929C');
   const byDay = new Map();
   list.forEach((e) => { if (!byDay.has(e.fecha)) byDay.set(e.fecha, []); byDay.get(e.fecha).push(e); });
   byDay.forEach((l) => l.sort((a, b) => (a.trabajador + a.numero).localeCompare(b.trabajador + b.numero, 'es')));
@@ -159,9 +178,9 @@ export async function viewPlan() {
         <section class="day">
           <div class="gt"><span>${esc(fmtDate(planDay))}${planDay === t ? ' · hoy' : ''}</span><span class="num">${dayList.length || ''}</span></div>
           <div class="g">
-            ${dayList.length ? `<ul class="entries">${dayList.map((e) => jobItem(e, { showWorker: true, dot: colorOf(e) })).join('')}</ul>`
+            ${dayList.length ? `<ul class="entries">${dayList.map((e) => jobItem(e, { showWorker: !mine, dot: mine ? '' : colorOf(e) })).join('')}</ul>`
               : '<div class="empty"><p>No hay trabajos este día.</p></div>'}
-            <button type="button" class="rowbtn" id="add-day">+ Añadir trabajo este día</button>
+            ${mine ? '' : '<button type="button" class="rowbtn" id="add-day">+ Añadir trabajo este día</button>'}
           </div>
         </section>
       </div>`;
@@ -169,16 +188,17 @@ export async function viewPlan() {
     $v.querySelectorAll('[data-day]').forEach((b) => {
       b.onclick = () => {
         planDay = b.dataset.day;
-        if (monthOf(planDay) !== planMonth) { planMonth = monthOf(planDay); viewPlan(); } else render();
+        if (monthOf(planDay) !== planMonth) { planMonth = monthOf(planDay); viewPlan({ route, mine }); } else render();
       };
     });
     $v.querySelectorAll('[data-m]').forEach((b) => {
       b.onclick = () => {
         if (b.dataset.m === '0') { planMonth = monthOf(t); planDay = t; } else { planMonth = addMonths(planMonth, Number(b.dataset.m)); planDay = planMonth; }
-        viewPlan();
+        viewPlan({ route, mine });
       };
     });
-    $v.querySelector('#add-day').onclick = () => { location.hash = '#/asignar/nuevo/' + planDay; };
+    const $add = $v.querySelector('#add-day');
+    if ($add) $add.onclick = () => { location.hash = '#/asignar/nuevo/' + planDay; };
   };
   render();
 }

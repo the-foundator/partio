@@ -147,3 +147,36 @@ test('sirve la app en / y la API en /api (misma web para Cloudflare Access)', as
     await s.stop();
   }
 });
+
+test('el bloqueo tras PIN fallidos sigue después de reiniciar', async () => {
+  const dbPath = tmpDb();
+  let s = await boot(dbPath);
+  const id = (await s.post({ action: 'workers' })).body.data[0].id;
+  for (let i = 0; i < 5; i++) assert.strictEqual((await s.post({ action: 'login', workerId: id, pin: '0000' })).body.code, 'bad_pin');
+  assert.strictEqual((await s.post({ action: 'login', workerId: id, pin: '1234' })).body.code, 'locked');
+  await s.stop();
+  s = await boot(dbPath);
+  assert.strictEqual((await s.post({ action: 'login', workerId: id, pin: '1234' })).body.code, 'locked', 'reiniciar no quita el bloqueo');
+  await s.stop();
+});
+
+test('tablet con llave de Cloudflare: se reconoce y, si se pide, no hace tareas de oficina', async () => {
+  const jwt = (p) => ['x', Buffer.from(JSON.stringify(p)).toString('base64url'), 'firma'].join('.');
+  const tablet = jwt({ type: 'app', common_name: 'abc123.access' });
+  const persona = jwt({ type: 'app', email: 'jefe@ejemplo.es' });
+  const lines = [];
+  const s = start({ port: 0, dbPath: ':memory:', log: (l) => lines.push(l), tabletSinOficina: true });
+  await once(s.server, 'listening');
+  const url = `http://127.0.0.1:${s.server.address().port}/api`;
+  const post = async (body, assertion) => (await fetch(url, {
+    method: 'POST', body: JSON.stringify(body), headers: assertion ? { 'Cf-Access-Jwt-Assertion': assertion } : {}
+  })).json();
+  const id = (await post({ action: 'workers' }, tablet)).data[0].id;
+  const { token } = (await post({ action: 'login', workerId: id, pin: '1234' }, tablet)).data;
+  assert.strictEqual((await post({ action: 'listWorkers', token }, tablet)).code, 'tablet');
+  assert.ok((await post({ action: 'myEntries', token }, tablet)).ok, 'lo del trabajador sí');
+  assert.ok((await post({ action: 'listWorkers', token }, persona)).ok, 'desde el ordenador sí');
+  assert.ok((await post({ action: 'listWorkers', token })).ok);
+  assert.ok(lines.some((l) => l.includes('listWorkers tablet:abc123 error:tablet')), lines.join('\n'));
+  await s.stop();
+});

@@ -47,7 +47,7 @@ export async function call(action, params = {}) {
     // text/plain evita la petición previa de CORS, que Apps Script no admite.
     res = await fetch(API_URL, {
       method: 'POST',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      headers: { 'Content-Type': 'text/plain;charset=utf-8', ...tabletHeaders() },
       body: JSON.stringify({ action, token: session?.token, ...params }),
       credentials: 'same-origin',
       redirect: sameOrigin ? 'manual' : 'follow'
@@ -68,8 +68,18 @@ export async function call(action, params = {}) {
   return body.data;
 }
 
+/**
+ * App Android de la tablet (android/): pasa la llave de Cloudflare de esta tablet, que Access pide
+ * en cada petición en lugar del código por correo. En el navegador no existe y no añade nada.
+ */
+function tabletHeaders() {
+  try { return window.PartioTablet ? JSON.parse(window.PartioTablet.headers()) : {}; } catch { return {}; }
+}
+
 /** Avisa a la app (app.js muestra «Volver a entrar») y devuelve el error para la cola. */
 function accessExpired() {
+  // En la app Android, comprueba la llave y, si Cloudflare ya no la acepta, pide configurarla otra vez.
+  try { window.PartioTablet?.keyRejected(); } catch { /* sin app Android */ }
   window.dispatchEvent(new CustomEvent('partio:access'));
   return new ApiError('Tu acceso a Partio ha caducado. Vuelve a entrar.', 'access');
 }

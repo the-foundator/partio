@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="configurar_titulo">Configurar esta tablet</string>
+    <string name="configurar_texto">Escanea el código QR con la llave de esta tablet. Solo se hace una vez. La llave se guarda cifrada en la tablet.</string>
+    <string name="escanear">Escanear QR</string>
+    <string name="manual">Escribir la llave a mano</string>
+    <string name="campo_id">Client ID</string>
+    <string name="campo_secreto">Client Secret</string>
+    <string name="guardar">Probar y guardar</string>
+    <string name="apunta_al_qr">Apunta al código QR de la llave</string>
+    <string name="qr_no_valido">Este QR no es una llave de Partio.</string>
+    <string name="faltan_datos">Faltan el Client ID o el Client Secret.</string>
+    <string name="probando">Probando la llave…</string>
+    <string name="llave_no_valida">Cloudflare no acepta esta llave. Revisa que sea la de esta tablet y que la aplicación partio.es tenga la regla «Service Auth».</string>
+    <string name="sin_conexion">No se puede conectar con partio.es. Revisa el wifi o los datos y vuelve a probar.</string>
+    <string name="llave_rechazada">La llave de esta tablet ya no vale (se ha borrado o ha caducado). Los partes pendientes siguen guardados. Escanea una llave nueva.</string>
+    <string name="sin_app_para_abrir">No hay ninguna app para abrir esto.</string>
+</resources>

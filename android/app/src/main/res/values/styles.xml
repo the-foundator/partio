@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="fondo">#FFFFFF</color>
+    <color name="texto">#1A1A1A</color>
+    <color name="gris">#6B6B6B</color>
+    <color name="acento">#1F5FA0</color>
+    <color name="error">#B3261E</color>
+
+    <style name="Partio" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/fondo</item>
+        <item name="android:colorAccent">@color/acento</item>
+        <item name="android:colorPrimary">@color/acento</item>
+        <item name="android:statusBarColor">@color/fondo</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:fontFamily">sans-serif</item>
+    </style>
+</resources>

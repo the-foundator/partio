@@ -183,7 +183,10 @@ var ACTIONS = {
   me: { fn: function (req, user) { return user; } },
 
   config: { fn: function () {
-    return { jobs: activeJobs_(), workTypes: WORK_TYPES, precioHora: PRECIO_HORA, desplazamientos: DESPLAZAMIENTOS };
+    return {
+      jobs: activeJobs_(), clients: pickableClients_(),
+      workTypes: WORK_TYPES, precioHora: PRECIO_HORA, desplazamientos: DESPLAZAMIENTOS
+    };
   } },
 
   saveEntry: { fn: function (req, user) {
@@ -220,6 +223,19 @@ var ACTIONS = {
         // Si el cliente ya firmó y el administrador lo corrige, vuelve a necesitar firma.
       }
       var job = e.trabajoId ? findById_('jobs', e.trabajoId) : null;
+      // Cliente de la lista: si el parte lo trae, manda; si no (versiones antiguas
+      // de la app o partes de un trabajo), se queda el que ya tenía.
+      var client = null;
+      var clienteId = existing ? String(existing.obj.clienteId || '') : '';
+      if (!job && e.clienteId !== undefined) {
+        clienteId = String(e.clienteId || '');
+        if (clienteId) {
+          client = findById_('clients', clienteId);
+          if (!client) throw new AppError('Cliente no encontrado');
+        }
+      } else if (job) {
+        clienteId = '';
+      }
       var now = new Date().toISOString();
       var importeHoras = round2_(horas * PRECIO_HORA);
       var importeDesp = desplazamiento ? round2_(DESPLAZAMIENTOS[desplazamiento].precio * numDesp) : 0;
@@ -230,7 +246,7 @@ var ACTIONS = {
         trabajador: existing ? existing.obj.trabajador : user.nombre,
         trabajoId: job ? job.id : '',
         trabajo: job ? job.nombre : '',
-        cliente: job ? job.cliente : String(e.cliente || ''),
+        cliente: job ? job.cliente : client ? String(client.nombre) : String(e.cliente || ''),
         fecha: String(e.fecha),
         inicio: existing ? existing.obj.inicio : '',
         fin: existing ? existing.obj.fin : '',
@@ -258,9 +274,9 @@ var ACTIONS = {
         firmante: estado === 'hecho' ? String(e.firmante || '').slice(0, 100) : '',
         firmanteDni: estado === 'hecho' ? String(e.firmanteDni || '').trim().toUpperCase().slice(0, 20) : '',
         firmadoEn: estado === 'hecho' ? (existing && existing.obj.firma === firma && existing.obj.firmadoEn ? existing.obj.firmadoEn : now) : '',
-        clienteId: existing ? existing.obj.clienteId : '',
+        clienteId: clienteId,
         clase: existing && existing.obj.clase ? existing.obj.clase : 'parte',
-        telefono: existing ? existing.obj.telefono : '',
+        telefono: client && clienteId !== (existing ? String(existing.obj.clienteId || '') : '') ? String(client.telefono || '') : (existing ? existing.obj.telefono : ''),
         asignadoPor: existing ? existing.obj.asignadoPor : '',
         presupuestoId: existing ? existing.obj.presupuestoId : '',
         presupuestoNumero: existing ? existing.obj.presupuestoNumero : ''
@@ -1269,6 +1285,14 @@ function activeJobs_() {
     .map(function (j) {
       return { id: j.id, nombre: j.nombre, cliente: j.cliente, direccion: j.direccion, presupuesto: j.presupuesto };
     });
+}
+
+/** Clientes activos que el técnico puede elegir en el parte (solo lo necesario). */
+function pickableClients_() {
+  return readAll_('clients').map(cleanClient_)
+    .filter(function (c) { return c.activo; })
+    .map(function (c) { return { id: c.id, nombre: c.nombre, direccion: c.direccion, telefono: c.telefono }; })
+    .sort(function (a, b) { return a.nombre.localeCompare(b.nombre, 'es'); });
 }
 
 function cleanEntry_(e, withFirma) {

@@ -1,5 +1,5 @@
 // Partes de trabajo: formulario, documento para firmar y lista del técnico.
-import { call, store, queueEntry, flushQueue, fetchMyEntries, deleteEntry } from './api.js';
+import { call, store, queueEntry, flushQueue, fetchMyEntries, deleteEntry, fetchConfig } from './api.js';
 import { esc, today, uuid, fmtHours, fmtDate, toast, weekStart, entryCache, eur, ESTADO_TAG, partTotals } from './ui.js';
 import { downloadPartPdf } from './parte-pdf.js';
 
@@ -39,7 +39,6 @@ export function viewPartForm(editId) {
   }
   const cfg = store.config();
   const e = editing || { id: uuid(), fecha: today(), tipo: cfg.workTypes[0], trabajoId: '', materiales: [] };
-  const otherClient = editing && !editing.trabajoId;
   let materiales = (editing ? (editing.materialesLista || editing.materiales || []) : []).map((m) => ({ ...m }));
   if (!Array.isArray(materiales)) materiales = [];
 
@@ -61,17 +60,12 @@ export function viewPartForm(editId) {
 
       <div class="gt">Cliente</div>
       <div class="g">
-        <label class="r"><span class="rl">Cliente</span>
-          <select name="trabajoId" class="rc">
-            <option value="">Elegir</option>
-            ${cfg.jobs.map((j) => {
-              const dup = cfg.jobs.filter((x) => x.cliente === j.cliente).length > 1;
-              return `<option value="${esc(j.id)}">${esc((j.cliente || j.nombre) + (dup ? ` (${j.presupuesto || j.nombre})` : ''))}</option>`;
-            }).join('')}
-            <option value="__otro">Otro cliente</option>
-          </select>
-        </label>
-        <label class="r" id="cliente-wrap" hidden><span class="rl">Nombre</span><input name="cliente" class="rc" autocomplete="off" placeholder="Nombre del cliente"></label>
+        <div class="r combo"><span class="rl">Cliente</span>
+          <input name="cliente" class="rc" autocomplete="off" autocapitalize="words" spellcheck="false" placeholder="Buscar o escribir" aria-label="Cliente" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="cli-list">
+          <button type="button" class="clear" id="cli-clear" aria-label="Quitar cliente" hidden>×</button>
+        </div>
+        <ul class="picklist" id="cli-list" role="listbox" hidden></ul>
+        <div class="r help"><small id="cli-hint" class="muted"></small></div>
         <div class="r"><input name="direccion" class="grow-in" autocomplete="off" placeholder="Dirección" aria-label="Dirección"><button type="button" class="link" id="gps"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7-6.1-7-11.5A7 7 0 0 1 19 9.5C19 14.9 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg>Ubicación</button></div>
         <div class="r help"><small id="gps-status" class="muted"></small></div>
         <label class="r"><span class="rl">Fecha</span><input type="date" name="fecha" class="rc" required></label>
@@ -122,11 +116,10 @@ export function viewPartForm(editId) {
 
   const f = $v.querySelector('#entry-form');
   const fields = f.elements;
-  fields.trabajoId.value = otherClient ? '__otro' : (e.trabajoId || '');
   fields.tipo.value = e.tipo || cfg.workTypes[0];
   fields.desplazamiento.value = e.desplazamiento || '';
   fields.desplazamientos.value = Number(e.desplazamientos) > 0 ? Number(e.desplazamientos) : 1;
-  for (const k of ['cliente', 'fecha', 'horas', 'tipo', 'direccion', 'descripcion', 'notas', 'desplazamiento']) {
+  for (const k of ['fecha', 'horas', 'tipo', 'direccion', 'descripcion', 'notas', 'desplazamiento']) {
     if (e[k] != null && e[k] !== '' && !(k === 'horas' && !Number(e[k]))) fields[k].value = e[k];
   }
   let autoAddr = false;
@@ -194,14 +187,70 @@ export function viewPartForm(editId) {
   renderMats();
   drawTotals();
 
-  const $clienteWrap = f.querySelector('#cliente-wrap');
-  const onJob = () => {
-    $clienteWrap.hidden = fields.trabajoId.value !== '__otro';
-    const job = cfg.jobs.find((j) => j.id === fields.trabajoId.value);
-    if (job && job.direccion && (!fields.direccion.value || autoAddr)) { fields.direccion.value = job.direccion; autoAddr = false; }
+  // Cliente: buscador sobre las fichas de clientes (y los trabajos antiguos).
+  // Si no se elige ninguno de la lista, se guarda el nombre escrito como cliente nuevo.
+  const norm = (x) => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+  const options = () => {
+    const c = store.config();
+    return [
+      ...(c.clients || []).map((x) => ({ kind: 'cliente', id: x.id, nombre: x.nombre, sub: x.direccion || x.telefono || '', direccion: x.direccion })),
+      ...(c.jobs || []).map((j) => ({ kind: 'trabajo', id: j.id, nombre: j.cliente || j.nombre, sub: [j.nombre, j.direccion].filter(Boolean).join(' · '), direccion: j.direccion }))
+    ];
   };
-  fields.trabajoId.onchange = onJob;
-  onJob();
+  let picked = e.trabajoId ? { kind: 'trabajo', id: e.trabajoId } : e.clienteId ? { kind: 'cliente', id: e.clienteId } : null;
+  const $cli = fields.cliente;
+  const $list = f.querySelector('#cli-list');
+  const $hint = f.querySelector('#cli-hint');
+  const $clear = f.querySelector('#cli-clear');
+  $cli.value = e.cliente || (picked ? (options().find((o) => o.kind === picked.kind && o.id === picked.id) || {}).nombre || '' : '');
+  const showHint = () => {
+    const name = $cli.value.trim();
+    $clear.hidden = !name;
+    $hint.textContent = picked ? '' : name ? 'Cliente nuevo: no está en la lista de clientes.' : '';
+  };
+  const closeList = () => { $list.hidden = true; $cli.setAttribute('aria-expanded', 'false'); };
+  const choose = (o) => {
+    picked = { kind: o.kind, id: o.id };
+    $cli.value = o.nombre;
+    if (o.direccion && (!fields.direccion.value || autoAddr)) { fields.direccion.value = o.direccion; autoAddr = false; }
+    closeList();
+    showHint();
+  };
+  let shown = [];
+  const renderList = () => {
+    const q = norm($cli.value);
+    const all = options();
+    shown = (q ? all.filter((o) => norm(o.nombre + ' ' + o.sub).includes(q)) : all).slice(0, 8);
+    $list.innerHTML = shown.length
+      ? shown.map((o, i) => `<li role="option" data-i="${i}"><span class="clip">${esc(o.nombre)}</span>${o.sub ? `<small class="muted clip">${esc(o.sub)}</small>` : ''}</li>`).join('')
+      : `<li class="none muted">${all.length ? 'Ningún cliente coincide. Se guardará como cliente nuevo.' : 'Aún no hay clientes en la lista. Escribe el nombre.'}</li>`;
+    $list.hidden = false;
+    $cli.setAttribute('aria-expanded', 'true');
+  };
+  $list.onmousedown = (ev) => ev.preventDefault(); // que el campo no pierda el foco antes del clic
+  $list.onclick = (ev) => {
+    const li = ev.target.closest('li[data-i]');
+    if (li) choose(shown[Number(li.dataset.i)]);
+  };
+  $cli.onfocus = renderList;
+  $cli.oninput = () => { picked = null; renderList(); showHint(); };
+  $cli.onkeydown = (ev) => {
+    if (ev.key === 'Escape') closeList();
+    if (ev.key === 'Enter') { ev.preventDefault(); if (!$list.hidden && shown.length && $cli.value.trim()) choose(shown[0]); else closeList(); }
+  };
+  $cli.onblur = () => {
+    closeList();
+    // Si lo escrito es exactamente el nombre de un cliente de la lista, se enlaza con él.
+    if (!picked && $cli.value.trim()) {
+      const same = options().filter((o) => norm(o.nombre) === norm($cli.value));
+      if (same.length === 1) choose(same[0]);
+    }
+    showHint();
+  };
+  $clear.onclick = () => { picked = null; $cli.value = ''; showHint(); $cli.focus(); };
+  showHint();
+  // Trae la lista de clientes al día por si la oficina ha añadido alguno.
+  fetchConfig().then(() => { if (document.activeElement === $cli) renderList(); }).catch(() => {});
 
   const $gpsStatus = f.querySelector('#gps-status');
   const locate = () => {
@@ -230,19 +279,18 @@ export function viewPartForm(editId) {
 
   const save = async (estado) => {
     const $err = f.querySelector('#form-error');
-    const jobId = fields.trabajoId.value;
     const c = collect();
     const problems = [];
-    if (!jobId) problems.push('elige el cliente');
-    if (jobId === '__otro' && !fields.cliente.value.trim()) problems.push('escribe el cliente');
+    const nombreCliente = fields.cliente.value.trim();
+    if (!nombreCliente) problems.push('elige o escribe el cliente');
     if (!fields.fecha.value) problems.push('pon la fecha');
     if (estado === 'por_firmar' && !(c.horas > 0 && c.horas <= 24)) problems.push('pon las horas trabajadas');
     if (problems.length) { $err.textContent = 'Falta: ' + problems.join(', ') + '.'; $err.hidden = false; return; }
-    const job = cfg.jobs.find((j) => j.id === jobId);
     const entry = {
       id: e.id, estado,
-      trabajoId: jobId === '__otro' ? '' : jobId,
-      cliente: jobId === '__otro' ? fields.cliente.value.trim() : (job ? job.cliente : ''),
+      trabajoId: picked && picked.kind === 'trabajo' ? picked.id : '',
+      clienteId: picked && picked.kind === 'cliente' ? picked.id : '',
+      cliente: nombreCliente,
       fecha: fields.fecha.value, horas: c.horas, tipo: fields.tipo.value,
       direccion: fields.direccion.value.trim(), lat: coords ? coords.lat : null, lng: coords ? coords.lng : null,
       descripcion: fields.descripcion.value.trim(), materiales: c.materiales, desplazamiento: c.desplazamiento, desplazamientos: c.desplazamientos,

@@ -72,3 +72,30 @@ test('se añade la pestaña Clientes a una hoja antigua', { skip: SQLITE && 'sol
   assert.ok(post({ action: 'saveClient', token: admin.token, client: { nombre: 'Nuevo' } }).ok);
   assert.ok(sheets.Clientes);
 });
+
+test('parte del técnico con un cliente de la lista', () => {
+  const { post, admin, joan } = setupUsers();
+  const c = post({ action: 'saveClient', token: admin.token, client: { nombre: 'Bar Pepe', nif: 'B1', direccion: 'C/ Mayor 5', telefono: '600' } }).data;
+  const old = post({ action: 'saveClient', token: admin.token, client: { nombre: 'Viejo' } }).data;
+  post({ action: 'saveClient', token: admin.token, client: { ...old, activo: false } });
+
+  // El técnico ve los clientes activos en la configuración, sin NIF ni notas.
+  const cfg = post({ action: 'config', token: joan.token }).data;
+  assert.deepStrictEqual(cfg.clients, [{ id: c.id, nombre: 'Bar Pepe', direccion: 'C/ Mayor 5', telefono: '600' }]);
+
+  const base = { id: 'p1', fecha: '2027-01-05', horas: 1, tipo: 'Reparación' };
+  const r = post({ action: 'saveEntry', token: joan.token, entry: { ...base, clienteId: c.id, cliente: 'otro nombre' } });
+  assert.ok(r.ok, r.error);
+  assert.strictEqual(r.data.clienteId, c.id);
+  assert.strictEqual(r.data.cliente, 'Bar Pepe', 'el nombre sale de la ficha');
+  assert.strictEqual(r.data.telefono, '600');
+  assert.strictEqual(post({ action: 'getEntry', token: joan.token, id: 'p1' }).data.clienteNif, 'B1');
+
+  // Una app antigua que no manda clienteId no borra el cliente enlazado.
+  assert.strictEqual(post({ action: 'saveEntry', token: joan.token, entry: { ...base, horas: 2, cliente: 'Bar Pepe' } }).data.clienteId, c.id);
+  // Cliente nuevo escrito a mano: se quita el enlace.
+  const free = post({ action: 'saveEntry', token: joan.token, entry: { ...base, clienteId: '', cliente: 'Sra. García' } }).data;
+  assert.strictEqual(free.clienteId, '');
+  assert.strictEqual(free.cliente, 'Sra. García');
+  assert.strictEqual(post({ action: 'saveEntry', token: joan.token, entry: { ...base, id: 'p2', clienteId: 'no-existe' } }).ok, false);
+});

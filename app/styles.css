@@ -388,3 +388,16 @@ button.soft:disabled { opacity: .6; }
   .r .rc { flex-basis: 65%; }
   .segc span { font-size: 14px; padding: 4px; }
 }
+
+/* ---- Buscador de cliente en el parte */
+.r.combo .rc { flex: 1 1 60%; }
+.r.combo .clear { border: 0; background: none; min-height: 0; width: 32px; height: 32px; padding: 0; margin-right: -8px; font-size: 22px; line-height: 1; color: var(--text-3); flex: none; }
+.picklist { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); max-height: 336px; overflow-y: auto; background: var(--bg); }
+.picklist li { display: flex; flex-direction: column; justify-content: center; min-height: var(--row); padding: 4px var(--s2); border-top: 1px solid var(--line); cursor: pointer; min-width: 0; }
+.picklist li:first-child { border-top: 0; }
+.picklist li:hover, .picklist li:active { background: var(--accent-bg); }
+.picklist li small { font-size: 14px; }
+.picklist li.none { cursor: default; font-size: 15px; }
+.picklist li.none:hover { background: none; }
+.picklist + .r.help { margin-top: 0; padding-top: 0; }
+.picklist:not([hidden]) + .r.help { display: none; }

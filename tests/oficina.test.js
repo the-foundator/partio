@@ -93,9 +93,17 @@ test('parte del técnico con un cliente de la lista', () => {
 
   // Una app antigua que no manda clienteId no borra el cliente enlazado.
   assert.strictEqual(post({ action: 'saveEntry', token: joan.token, entry: { ...base, horas: 2, cliente: 'Bar Pepe' } }).data.clienteId, c.id);
-  // Cliente nuevo escrito a mano: se quita el enlace.
-  const free = post({ action: 'saveEntry', token: joan.token, entry: { ...base, clienteId: '', cliente: 'Sra. García' } }).data;
-  assert.strictEqual(free.clienteId, '');
+  // Cliente nuevo escrito a mano: el técnico lo da de alta desde el parte.
+  const free = post({ action: 'saveEntry', token: joan.token, entry: { ...base, clienteId: '', cliente: 'Sra. García', direccion: 'C/ Sol 1' } }).data;
   assert.strictEqual(free.cliente, 'Sra. García');
+  const nueva = post({ action: 'listClients', token: admin.token }).data.find((x) => x.nombre === 'Sra. García');
+  assert.ok(nueva, 'se crea la ficha');
+  assert.strictEqual(free.clienteId, nueva.id);
+  assert.strictEqual(nueva.direccion, 'C/ Sol 1');
+  // Mismo nombre escrito otra vez (otras mayúsculas): se enlaza con esa ficha, no se duplica.
+  const again = post({ action: 'saveEntry', token: joan.token, entry: { ...base, id: 'p3', clienteId: '', cliente: ' sra.  garcía ' } }).data;
+  assert.strictEqual(again.clienteId, nueva.id);
+  assert.strictEqual(again.cliente, 'Sra. García');
+  assert.strictEqual(post({ action: 'listClients', token: admin.token }).data.filter((x) => /garc/i.test(x.nombre)).length, 1);
   assert.strictEqual(post({ action: 'saveEntry', token: joan.token, entry: { ...base, id: 'p2', clienteId: 'no-existe' } }).ok, false);
 });

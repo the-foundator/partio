@@ -236,6 +236,14 @@ var ACTIONS = {
       } else if (job) {
         clienteId = '';
       }
+      // Cliente escrito a mano en el parte (no elegido de la lista): el técnico lo da de alta
+      // desde aquí. Se enlaza con la ficha que tenga el mismo nombre o se crea una nueva con la
+      // dirección del parte; la oficina completa luego el NIF y el resto en Clientes.
+      var nombreCliente = String(e.cliente || '').trim();
+      if (!job && !clienteId && e.clienteId !== undefined && nombreCliente) {
+        client = clientByName_(nombreCliente) || newClientFromEntry_(nombreCliente, e);
+        clienteId = String(client.id);
+      }
       var now = new Date().toISOString();
       var importeHoras = round2_(horas * PRECIO_HORA);
       var importeDesp = desplazamiento ? round2_(DESPLAZAMIENTOS[desplazamiento].precio * numDesp) : 0;
@@ -1267,6 +1275,27 @@ function appendRow_(key, obj) {
 function writeRow_(key, row, obj) {
   var vals = rowValues_(key, obj);
   sheet_(key).getRange(row, 1, 1, vals[0].length).setNumberFormat('@').setValues(vals);
+}
+
+/** Ficha de cliente con ese nombre (sin distinguir mayúsculas ni espacios de más), o null. */
+function clientByName_(nombre) {
+  var key = String(nombre).trim().replace(/\s+/g, ' ').toLowerCase();
+  var found = readAll_('clients').filter(function (c) {
+    return String(c.nombre).trim().replace(/\s+/g, ' ').toLowerCase() === key;
+  });
+  return found.filter(function (c) { return isTrue_(c.activo); })[0] || found[0] || null;
+}
+
+/** Alta de un cliente desde un parte (ya dentro del bloqueo de saveEntry). */
+function newClientFromEntry_(nombre, e) {
+  var now = new Date().toISOString();
+  var row = {
+    id: Utilities.getUuid(), nombre: String(nombre).slice(0, 120), nif: '',
+    direccion: String(e.direccion || '').trim().slice(0, 200), telefono: '', email: '',
+    notas: 'Creado desde un parte', activo: 'TRUE', creado: now, modificado: now
+  };
+  appendRow_('clients', row);
+  return row;
 }
 
 function withLock_(fn) {

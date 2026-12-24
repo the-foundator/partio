@@ -37,6 +37,12 @@ var SHEETS = {
       'referencia', 'lineas', 'base', 'ivaPct', 'iva', 'total', 'presupuestoId', 'entryIds', 'rectificaA',
       'rectificadaPor', 'motivo', 'formaPago', 'vencimiento', 'estado', 'cobradaEn', 'creado', 'creadoPor']
   },
+  expenses: {
+    name: 'Gastos',
+    // serie: id del primer gasto de los que se repiten; mes: el mes de la serie al que corresponde (AAAA-MM).
+    cols: ['id', 'fecha', 'proveedor', 'concepto', 'categoria', 'ivaPct', 'base', 'iva', 'total', 'repite', 'serie',
+      'mes', 'borrado', 'creado', 'modificado', 'creadoPor']
+  },
   clients: {
     name: 'Clientes',
     cols: ['id', 'nombre', 'nif', 'direccion', 'telefono', 'email', 'notas', 'activo', 'creado', 'modificado']
@@ -53,6 +59,9 @@ var SERIE_RECTIFICATIVA = 'R';
 var TIPOS_FACTURA = ['partes', 'presupuesto', 'anticipo'];
 var SERIE_PPTO = '2';
 var IVA_PCT = 21;
+/** Gastos: mismas categorías que app/gastos.js. El material de los partes cuenta como «Material». */
+var CATEGORIAS_GASTO = ['Material', 'Vehículos y gasolina', 'Herramienta', 'Local y suministros', 'Personal', 'Seguros y gestoría', 'Otros'];
+var IVAS_GASTO = [21, 10, 4, 0];
 
 /** Precio fijo por hora (sin IVA). */
 var PRECIO_HORA = 40;
@@ -646,6 +655,78 @@ var ACTIONS = {
       if (inv.entryIds && inv.entryIds.length) markEntries_(inv.entryIds, ref);
       if (inv.tipo === 'presupuesto') setBudgetEstado_(inv.presupuestoId, 'facturado');
       return cleanInvoice_(row);
+    });
+  } },
+
+  /** Gastos apuntados a mano y, como gasto de «Material», cada material de los partes ya guardados. */
+  listExpenses: { admin: true, fn: function (req) {
+    var f = req.filter || {};
+    var manual = repeatExpenses_().filter(function (g) { return !isTrue_(g.borrado); }).map(cleanExpense_);
+    var partes = [];
+    readAll_('entries').map(function (e) { return cleanEntry_(e); }).forEach(function (e) {
+      if (e.estado === 'por_hacer') return;
+      e.materialesLista.forEach(function (m, i) {
+        if (!m.precio) return;
+        partes.push({
+          id: e.id + ':' + i, fecha: e.fecha, proveedor: m.sitio, concepto: m.nombre, categoria: 'Material',
+          base: m.precio, origen: 'parte', entryId: e.id, parteNumero: String(e.numero || '')
+        });
+      });
+    });
+    return manual.concat(partes)
+      .filter(function (x) { return (!f.desde || x.fecha >= f.desde) && (!f.hasta || x.fecha <= f.hasta); })
+      .sort(function (a, b) { return b.fecha.localeCompare(a.fecha); });
+  } },
+
+  saveExpense: { admin: true, fn: function (req, user) {
+    var g = req.expense || {};
+    if (!g.id) throw new AppError('Falta el identificador del gasto');
+    var fecha = String(g.fecha || '');
+    if (!/^20\d{2}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(fecha)) throw new AppError('Falta la fecha del gasto');
+    var proveedor = String(g.proveedor || '').trim().slice(0, 200);
+    if (!proveedor) throw new AppError('Falta el proveedor');
+    if (CATEGORIAS_GASTO.indexOf(g.categoria) < 0) throw new AppError('Elige una categoría');
+    var pct = Number(g.ivaPct);
+    if (IVAS_GASTO.indexOf(pct) < 0) throw new AppError('IVA no válido');
+    var total = round2_(Number(g.total));
+    if (!isFinite(total) || !total) throw new AppError('Falta el total del gasto');
+    var base = round2_(total / (1 + pct / 100));
+    var repite = g.repite === true;
+    return withLock_(function () {
+      var found = findRow_('expenses', g.id);
+      var old = found ? found.obj : null;
+      var serie = old && old.serie ? String(old.serie) : String(g.id);
+      var others = readAll_('expenses').filter(function (x) { return String(x.serie) === serie && String(x.id) !== String(g.id); });
+      var now = new Date().toISOString();
+      var row = {
+        id: String(g.id), fecha: fecha, proveedor: proveedor, concepto: String(g.concepto || '').trim().slice(0, 200),
+        categoria: g.categoria, ivaPct: pct, base: base, iva: round2_(total - base), total: total,
+        repite: repite ? 'TRUE' : 'FALSE', serie: serie,
+        // Si la serie ya tiene más meses, cambiar la fecha no cambia el mes que ocupa este gasto.
+        mes: old && others.length ? monthStr_(old.mes) : fecha.slice(0, 7), borrado: 'FALSE',
+        creado: old ? old.creado : now, modificado: now, creadoPor: old ? old.creadoPor : user.nombre
+      };
+      if (found) writeRow_('expenses', found.row, row);
+      else appendRow_('expenses', row);
+      // «Se repite cada mes» es de toda la serie: quitarlo en un mes cualquiera la detiene.
+      others.forEach(function (x) {
+        if (isTrue_(x.repite) === repite) return;
+        x.repite = row.repite;
+        writeRow_('expenses', findRow_('expenses', x.id).row, x);
+      });
+      return cleanExpense_(row);
+    });
+  } },
+
+  /** Se marca como borrado (no se quita la fila) para que un gasto que se repite no vuelva a apuntarse ese mes. */
+  deleteExpense: { admin: true, fn: function (req) {
+    return withLock_(function () {
+      var found = findRow_('expenses', req.id);
+      if (!found) return { deleted: false };
+      found.obj.borrado = 'TRUE';
+      found.obj.modificado = new Date().toISOString();
+      writeRow_('expenses', found.row, found.obj);
+      return { deleted: true };
     });
   } },
 
@@ -1533,6 +1614,65 @@ function setBudgetEstado_(id, estado) {
   found.obj.estado = estado;
   found.obj.modificado = new Date().toISOString();
   writeRow_('budgets', found.row, found.obj);
+}
+
+function cleanExpense_(g) {
+  return {
+    id: String(g.id), fecha: dateStr_(g.fecha), proveedor: String(g.proveedor), concepto: String(g.concepto || ''),
+    categoria: String(g.categoria), ivaPct: Number(g.ivaPct), base: Number(g.base), iva: Number(g.iva),
+    total: Number(g.total), repite: isTrue_(g.repite), origen: 'manual'
+  };
+}
+
+/** AAAA-MM, aunque la hoja lo haya convertido en fecha. */
+function monthStr_(v) {
+  return dateStr_(v).slice(0, 7);
+}
+
+/** Apunta los gastos que se repiten y ya tocan (hasta hoy), copiando el último de cada serie. Devuelve todos. */
+function repeatExpenses_() {
+  var hoy = dateStr_(new Date());
+  var due = function (rows) {
+    var series = {};
+    rows.forEach(function (g) {
+      var s = series[g.serie] || (series[g.serie] = { last: null, root: null });
+      if (!s.last || monthStr_(g.mes) > monthStr_(s.last.mes)) s.last = g;
+      if (String(g.id) === String(g.serie)) s.root = g;
+    });
+    var out = [];
+    Object.keys(series).forEach(function (k) {
+      var last = series[k].last;
+      if (!isTrue_(last.repite)) return;
+      var day = Number(dateStr_((series[k].root || last).fecha).slice(8, 10));
+      var ym = monthStr_(last.mes).split('-').map(Number);
+      while (true) {
+        ym = ym[1] === 12 ? [ym[0] + 1, 1] : [ym[0], ym[1] + 1];
+        // Un gasto del día 31 va al último día en los meses más cortos.
+        var d = Math.min(day, new Date(ym[0], ym[1], 0).getDate());
+        var mes = ym[0] + '-' + ('0' + ym[1]).slice(-2);
+        var fecha = mes + '-' + ('0' + d).slice(-2);
+        if (fecha > hoy) break;
+        var row = {};
+        SHEETS.expenses.cols.forEach(function (c) { row[c] = last[c]; });
+        row.id = Utilities.getUuid();
+        row.fecha = fecha;
+        row.mes = mes;
+        row.borrado = 'FALSE';
+        row.creado = row.modificado = new Date().toISOString();
+        out.push(row);
+      }
+    });
+    return out;
+  };
+  var rows = readAll_('expenses');
+  if (!due(rows).length) return rows;
+  return withLock_(function () {
+    // Se vuelve a leer dentro del bloqueo: otra petición puede haberlos apuntado ya.
+    var fresh = readAll_('expenses');
+    var add = due(fresh);
+    add.forEach(function (r) { appendRow_('expenses', r); });
+    return fresh.concat(add);
+  });
 }
 
 function cleanClient_(c) {

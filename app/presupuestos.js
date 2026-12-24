@@ -2,7 +2,7 @@
 import { call } from './api.js';
 import { esc, today, uuid, fmtDate, fmtHours, toast, eur, num2, entryCache, ESTADO_TAG } from './ui.js';
 import { EMPRESA } from './empresa.js';
-import { downloadSheetPdf, fitOnePage, pdfName } from './pdf.js';
+import { downloadSheetPdf, fitOnePage, MAX_SHRINK, pdfName } from './pdf.js';
 
 const $view = () => document.getElementById('view');
 const isCurrent = (route) => location.hash.startsWith('#/' + route);
@@ -281,7 +281,7 @@ function livePreview($v, $f, read) {
     const w = sheet.offsetWidth;
     const pageH = w * 297 / 210;
     const h = sheet.offsetHeight;
-    const pages = h <= pageH * 1.3 ? 1 : Math.ceil(h / pageH);
+    const pages = h <= pageH * MAX_SHRINK ? 1 : Math.ceil(h / pageH);
     const k = pages === 1 ? Math.min(1, pageH / h) : 1;
     const top = $scroll.scrollTop;
     $page.replaceChildren(sheet);

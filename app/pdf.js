@@ -74,7 +74,7 @@ export async function downloadSheetPdf(sheet, filename) {
 }
 
 /** Ajusta la hoja a una página A4: recorta el hueco en blanco de la tabla de conceptos si se pasa. */
-function fitOnePage(sheet) {
+export function fitOnePage(sheet) {
   const pagePx = sheet.offsetWidth * 297 / 210;
   const fill = sheet.querySelector('tr.fill td');
   sheet.style.minHeight = '0';

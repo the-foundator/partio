@@ -1,6 +1,8 @@
 // Descarga de PDF de verdad (archivo .pdf) a partir de la hoja A4 (.sheet) de presupuestos y facturas.
 // Las librerías se cargan solo al pulsar el botón (y quedan en caché para usar sin conexión).
 const loaded = {};
+// Una hoja que se pasa hasta un 30 % se reduce para que quepa en una página; si es más larga, usa varias.
+const MAX_SHRINK = 1.3;
 function loadScript(src) {
   if (!loaded[src]) {
     loaded[src] = new Promise((resolve, reject) => {
@@ -44,7 +46,7 @@ export async function downloadSheetPdf(sheet, filename) {
     const pxPerMm = canvas.width / pageW;
     const pagePx = Math.round(pageH * pxPerMm);
     // Si se pasa poco de una hoja, se reduce un poco para que quepa en una sola página.
-    const pages = canvas.height <= pagePx * 1.3 ? 1 : Math.ceil(canvas.height / pagePx);
+    const pages = canvas.height <= pagePx * MAX_SHRINK ? 1 : Math.ceil(canvas.height / pagePx);
     if (pages === 1) {
       const k = Math.min(1, pagePx / canvas.height);
       const w = pageW * k;
@@ -86,6 +88,30 @@ function fitOnePage(sheet) {
   if (sheet.scrollHeight <= pagePx + 1) sheet.style.height = pagePx + 'px';
   else sheet.style.height = 'auto';
 }
+
+/** Imprimir (botón o Ctrl+P): mismo ajuste a una página que la descarga. Al terminar se deja la hoja como estaba. */
+let undoPrint = null;
+window.addEventListener('beforeprint', () => {
+  const sheet = document.querySelector('.view .sheet');
+  if (!sheet || undoPrint) return;
+  const fill = sheet.querySelector('tr.fill td');
+  const before = [sheet.getAttribute('style'), fill?.getAttribute('style')];
+  undoPrint = () => {
+    [sheet, fill].forEach((el, i) => {
+      if (!el) return;
+      if (before[i] == null) el.removeAttribute('style'); else el.setAttribute('style', before[i]);
+    });
+  };
+  sheet.style.zoom = '1'; // en pantallas estrechas se ve reducida: se mide a tamaño real
+  fitOnePage(sheet);
+  const pagePx = sheet.offsetWidth * 297 / 210;
+  const ratio = sheet.scrollHeight / pagePx;
+  if (ratio > MAX_SHRINK) return; // de verdad necesita varias páginas
+  // Un pelo menos que el A4: con el alto exacto, el redondeo puede sacar una segunda hoja en blanco.
+  if (ratio <= 1.001) sheet.style.height = (pagePx - 2) + 'px';
+  else sheet.style.zoom = String(0.995 / ratio);
+});
+window.addEventListener('afterprint', () => { undoPrint?.(); undoPrint = null; });
 
 export const pdfName = (kind, ref, cliente) =>
   `${kind} ${ref} ${String(cliente || '').replace(/[\\/:*?"<>|]+/g, ' ').trim()}`.replace(/\s+/g, ' ').trim().replace(/[. ]+$/, '') + '.pdf';

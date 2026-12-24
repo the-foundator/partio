@@ -274,7 +274,8 @@ function drawTable(now, before) {
 
 const parseEur = (s) => {
   const t = String(s).replace(/[€\s]/g, '');
-  return Number(t.includes(',') ? t.replace(/\./g, '').replace(',', '.') : t);
+  // «1.210» son mil doscientos diez; «12.50», doce con cincuenta.
+  return Number(t.includes(',') || /^-?\d{1,3}(\.\d{3})+$/.test(t) ? t.replace(/\./g, '').replace(',', '.') : t);
 };
 const split = (total, pct) => {
   const base = Math.round((total / (1 + pct / 100)) * 100) / 100;
@@ -288,8 +289,7 @@ export async function viewExpense(arg) {
   $v.innerHTML = `<h1>${isNew ? 'Añadir gasto' : 'Gasto'}</h1>` + skel;
   let known;
   try {
-    const y = Number(today().slice(0, 4));
-    known = (cache?.gastos || await call('listExpenses', { filter: { desde: `${y - 1}-01-01`, hasta: `${y}-12-31` } })).filter((x) => x.origen !== 'parte');
+    known = (cache?.gastos || await call('listExpenses')).filter((x) => x.origen !== 'parte');
   } catch (err) {
     $v.innerHTML = `<h1>${isNew ? 'Añadir gasto' : 'Gasto'}</h1>` + errorBox(err.message);
     return;
@@ -314,7 +314,7 @@ export async function viewExpense(arg) {
         <label class="r"><span class="rl">IVA</span><select name="ivaPct" class="rc">${IVAS.map((p) => `<option value="${p}" ${p === Number(g.ivaPct) ? 'selected' : ''}>${p ? p + ' %' : 'Sin IVA'}</option>`).join('')}</select></label>
         <div class="r total"><span class="rl">Sin IVA</span><span class="amt" id="base"></span></div>
       </div>
-      <div class="g"><label class="r"><span class="rl">Se repite cada mes<span class="sub2">Alquiler, seguros, cuotas: se apunta solo cada mes</span></span><input name="repite" type="checkbox" ${g.repite ? 'checked' : ''}></label></div>
+      <div class="g"><label class="r"><span class="rl">Se repite cada mes<span class="sub2">Se apunta solo cada mes desde esta fecha. Quita la marca para que pare</span></span><input name="repite" type="checkbox" ${g.repite ? 'checked' : ''}></label></div>
       <p class="error" role="alert" hidden></p>
       <div class="actions wrap">
         ${isNew ? '' : '<button type="button" class="danger" id="del">Borrar gasto</button>'}

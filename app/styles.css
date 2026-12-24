@@ -421,3 +421,62 @@ button.soft:disabled { opacity: .6; }
 .picklist li.none:hover { background: none; }
 .picklist + .r.help { margin-top: 0; padding-top: 0; }
 .picklist:not([hidden]) + .r.help { display: none; }
+
+/* ---- Gastos */
+.gx-period { display: flex; gap: var(--s2); margin-bottom: var(--s2); }
+.gx-period select { width: auto; min-width: 176px; min-height: 40px; font-size: 15px; }
+.gx-year { display: flex; align-items: center; gap: var(--s1); }
+.gx-year strong { min-width: 48px; text-align: center; }
+.gx-year button.small { width: 40px; padding: 0; font-size: 20px; }
+.gx-stats .stat strong { font-variant-numeric: normal; white-space: nowrap; }
+.gx-stats .stat small { font-size: 13px; color: var(--text-2); }
+.gx-legend { display: flex; gap: var(--s2); font-weight: 400; letter-spacing: 0; }
+.gx-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.gx-legend i { width: 10px; height: 10px; border-radius: 2px; background: #A9B1BB; }
+.gx-legend i.now, .gx-tip i.now { background: var(--accent); }
+.gx-chart { position: relative; padding: var(--s2) var(--s1) var(--s1); overflow: visible; }
+.gx-plot { min-height: 240px; }
+.gx-plot svg { display: block; }
+.gx-plot line { stroke: var(--line); }
+.gx-plot text { font-size: 13px; fill: var(--text-2); font-variant-numeric: tabular-nums; }
+.gx-plot g { cursor: pointer; outline: none; }
+.gx-plot g rect { fill: transparent; }
+.gx-plot g:hover rect { fill: var(--bg); }
+.gx-plot g.sel rect { fill: var(--accent-bg); }
+.gx-plot g:focus-visible rect { stroke: var(--accent); stroke-width: 2; }
+.gx-plot g.sel text { font-weight: 700; fill: var(--accent); }
+.gx-plot .now { fill: var(--accent); }
+.gx-plot .old { fill: #A9B1BB; }
+.gx-tip { position: absolute; top: var(--s2); z-index: 2; pointer-events: none; padding: var(--s1) 12px; background: var(--surface); border: 1px solid var(--line-2); border-radius: var(--r-ctl); box-shadow: 0 4px 16px rgba(0,0,0,.12); font-size: 13px; color: var(--text-2); white-space: nowrap; }
+.gx-tip div { display: flex; align-items: center; gap: 6px; }
+.gx-tip b { color: var(--text); font-size: 15px; }
+.gx-tip i { width: 12px; height: 3px; border-radius: 2px; background: #A9B1BB; }
+.gx-cols { display: grid; gap: 0 var(--s3); grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 760px) { .gx-cols { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
+button.gx-bar { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; width: 100%; padding: 10px var(--s2) 12px; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: none; font-size: 15px; font-weight: 400; text-align: left; }
+button.gx-bar:first-child { border-top: 0; }
+button.gx-bar:hover { background: var(--bg); }
+.gx-bar i { grid-column: 1 / -1; height: 8px; }
+.gx-bar u { display: block; height: 100%; border-radius: 0 4px 4px 0; background: var(--accent); }
+.gx-filters { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 240px); gap: var(--s2); margin-bottom: var(--s3); }
+.gx-filters > * { min-height: 40px; font-size: 15px; }
+.gx-scroll { overflow-x: auto; }
+.gx-list { font-size: 15px; }
+.gx-list th { border-top: 0 !important; }
+.gx-list th.num { text-align: right; }
+.gx-list th:first-child, .gx-list td:first-child { padding-left: var(--s2); }
+.gx-list th:last-child, .gx-list td:last-child { padding-right: var(--s2); }
+.gx-list td { padding-top: 8px; padding-bottom: 8px; }
+.gx-list small { display: block; font-size: 13px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; }
+.gx-list .nw { white-space: nowrap; }
+.gx-year-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.gx-year-table th, .gx-year-table td { height: 40px; padding: 0 6px; border-top: 1px solid var(--line); font-weight: 400; }
+.gx-year-table thead th { border-top: 0; color: var(--text-2); font-weight: 700; }
+.gx-year-table tbody th { padding-left: var(--s2); text-align: left; white-space: nowrap; position: sticky; left: 0; background: var(--surface); }
+.gx-year-table tr > :last-child { padding-right: var(--s2); }
+.gx-year-table .sum > * { font-weight: 700; background: var(--bg); }
+.gx-year-table .old > * { color: var(--text-2); }
+.gx-year-table .sel { background: var(--accent-bg); }
+.gx-form { max-width: 640px; }
+.gx-form .r:has(.sub2) { padding-top: var(--s1); padding-bottom: var(--s1); }
+@media (max-width: 640px) { .gx-filters { grid-template-columns: 1fr; gap: var(--s1); } .gx-stats .stat strong { font-size: 19px; } }

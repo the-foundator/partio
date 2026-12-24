@@ -2,7 +2,7 @@
 import { call } from './api.js';
 import { esc, today, uuid, fmtDate, fmtHours, toast, eur, num2, entryCache, ESTADO_TAG } from './ui.js';
 import { EMPRESA } from './empresa.js';
-import { downloadSheetPdf, pdfName } from './pdf.js';
+import { downloadSheetPdf, fitOnePage, pdfName } from './pdf.js';
 
 const $view = () => document.getElementById('view');
 const isCurrent = (route) => location.hash.startsWith('#/' + route);
@@ -99,8 +99,10 @@ function renderForm($v, b, clients) {
   let lineas = b.lineas.map((l) => ({ ...l }));
   const opt = (v, label, cur) => `<option value="${esc(v)}" ${v === cur ? 'selected' : ''}>${esc(label)}</option>`;
   $v.innerHTML = `
+    <div class="page-head ppto-head"><h1>${editing ? 'Presupuesto ' + esc(b.ref) : 'Nuevo presupuesto'}</h1>${editing ? PPTO_TAG.borrador : ''}<span class="grow"></span>
+      <button type="button" class="small" id="pv-toggle" aria-controls="pv"></button></div>
+    <div class="ppto-split">
     <form id="ppto-form" novalidate>
-      <div class="page-head"><h1>${editing ? 'Presupuesto ' + esc(b.ref) : 'Nuevo presupuesto'}</h1>${editing ? PPTO_TAG.borrador : ''}</div>
       <div class="gt">Cliente</div>
       <div class="g">
         <label class="r"><span class="rl">Cliente</span>
@@ -137,11 +139,13 @@ function renderForm($v, b, clients) {
         <div class="tot">Total sin IVA<b id="grand"></b></div>
         <button class="primary" id="save">${editing ? 'Guardar cambios' : 'Crear presupuesto'}</button>
       </div>
-    </form>`;
+    </form>
+    <aside class="pv" id="pv" aria-label="Vista previa del presupuesto"></aside>
+    </div>`;
   const $f = $v.querySelector('#ppto-form');
   const $rows = $v.querySelector('#rows');
   const draw = () => {
-    const base = lineas.reduce((s, l) => s + parseNum(l.cantidad) * parseNum(l.precio), 0);
+    const base = lineas.reduce((s, l) => s + lineTotal(l), 0);
     const iva = base * 0.21;
     $v.querySelector('#base').textContent = eur(base);
     $v.querySelector('#grand').textContent = eur(base);
@@ -170,6 +174,11 @@ function renderForm($v, b, clients) {
   renderRows();
   draw();
   $f.elements.anticipoPct.onchange = draw;
+  livePreview($v, $f, () => {
+    const fd = Object.fromEntries(new FormData($f).entries());
+    const c = clients.find((x) => x.id === fd.clienteId);
+    return { ...fd, serie: b.serie || '2', numero: b.numero || '', cliente: c?.nombre, clienteNif: c?.nif, clienteDireccion: c?.direccion, lineas };
+  });
   $v.querySelector('#add').onclick = () => { lineas.push({ cantidad: 1, descripcion: '', precio: '' }); renderRows(); $rows.querySelector('tr:last-child textarea')?.focus(); };
   $v.querySelector('#new-client').onclick = () => { location.hash = '#/cliente/nuevo'; };
 
@@ -211,6 +220,109 @@ function renderForm($v, b, clients) {
     if (!confirm(`¿Borrar el presupuesto ${b.ref}?`)) return;
     try { await call('deleteBudget', { id: b.id }); budgetsCache = null; toast('Presupuesto borrado'); location.hash = '#/presupuestos'; } catch (err) { toast(err.message, 'error'); }
   };
+}
+
+// ---------------------------------------------------------------- vista previa en directo
+
+const PV_KEY = 'partio.vistaPrevia';
+const wide = window.matchMedia('(min-width: 1280px)');
+const lineTotal = (l) => Math.round(parseNum(l.cantidad) * parseNum(l.precio) * 100) / 100;
+
+/** Hoja A4 al lado del formulario, igual que saldrá el PDF. En pantallas estrechas se alterna con el botón. */
+function livePreview($v, $f, read) {
+  const $pv = $v.querySelector('#pv');
+  const $split = $v.querySelector('.ppto-split');
+  const $toggle = $v.querySelector('#pv-toggle');
+  $pv.innerHTML = '<div class="gt"><span>Vista previa</span><span class="num" id="pv-pages"></span></div><div class="pv-scroll" tabindex="0"><div class="pv-page"></div></div>';
+  const $scroll = $pv.querySelector('.pv-scroll');
+  const $page = $pv.querySelector('.pv-page');
+  const logo = new Image();
+  let on = wide.matches && localStorage.getItem(PV_KEY) !== 'no';
+  let focus = null;
+
+  const setOn = (v) => {
+    on = v;
+    $split.classList.toggle('on', on);
+    $toggle.textContent = !on ? 'Vista previa' : wide.matches ? 'Ocultar vista previa' : 'Volver al formulario';
+    $toggle.setAttribute('aria-expanded', String(on));
+    render();
+  };
+
+  /** Parte de la hoja que corresponde al campo en el que se está escribiendo. */
+  const target = (sheet, kept) => {
+    if (!focus?.isConnected) return null;
+    const row = focus.closest('#rows tr');
+    if (row) {
+      const i = kept.indexOf(Number(row.dataset.i));
+      return i < 0 ? null : sheet.querySelectorAll('.sh-lines tbody tr:not(.fill)')[i];
+    }
+    const sel = { clienteId: '.sh-box', fecha: '.sh-num', asunto: ':scope > p.pre', anticipoPct: '.sh-cond ul', validez: '.sh-cond p:last-child' }[focus.name];
+    return sel ? sheet.querySelector(sel) : null;
+  };
+
+  const render = () => {
+    if (!on || !$pv.isConnected) return;
+    const d = read();
+    // Las mismas líneas que se guardarán: sin las vacías.
+    const kept = d.lineas.map((l, i) => i).filter((i) => d.lineas[i].descripcion.trim() || parseNum(d.lineas[i].precio));
+    const lineas = kept.map((i) => ({ cantidad: parseNum(d.lineas[i].cantidad), descripcion: d.lineas[i].descripcion, precio: parseNum(d.lineas[i].precio), importe: lineTotal(d.lineas[i]) }));
+    const holder = document.createElement('div');
+    holder.className = 'pdf-render';
+    holder.innerHTML = budgetSheet({ ...d, lineas, base: lineas.reduce((s, l) => s + l.importe, 0) });
+    const sheet = holder.firstElementChild;
+    sheet.querySelector('img').replaceWith(logo);
+    const hint = (sel, text) => { const el = sheet.querySelector(sel); el.textContent = text; el.classList.add('pv-hint'); };
+    if (!d.cliente) hint('.sh-box', 'Elige el cliente');
+    if (!d.asunto.trim()) hint(':scope > p.pre', 'Escribe el concepto');
+    if (!d.numero) hint('.sh-num td', 'Al guardar');
+    document.body.appendChild(holder);
+    fitOnePage(sheet);
+    // Mismo reparto en hojas que downloadSheetPdf: si se pasa poco, se reduce para que quepa en una.
+    const w = sheet.offsetWidth;
+    const pageH = w * 297 / 210;
+    const h = sheet.offsetHeight;
+    const pages = h <= pageH * 1.3 ? 1 : Math.ceil(h / pageH);
+    const k = pages === 1 ? Math.min(1, pageH / h) : 1;
+    const top = $scroll.scrollTop;
+    $page.replaceChildren(sheet);
+    holder.remove();
+    const scale = $scroll.clientWidth / w;
+    $page.style.height = pages * pageH * scale + 'px';
+    sheet.style.transform = `translateX(${w * scale * (1 - k) / 2}px) scale(${scale * k})`;
+    for (let i = 1; i < pages; i++) {
+      const cut = document.createElement('i');
+      cut.className = 'pv-cut';
+      cut.style.top = i * pageH * scale + 'px';
+      $page.appendChild(cut);
+    }
+    $pv.querySelector('#pv-pages').textContent = pages === 1 ? '1 hoja' : pages + ' hojas';
+    $scroll.scrollTop = top;
+    const el = target(sheet, kept);
+    if (!el) return;
+    el.classList.add('pv-now');
+    const a = el.getBoundingClientRect();
+    const s = $scroll.getBoundingClientRect();
+    if (a.top < s.top || a.bottom > s.bottom) $scroll.scrollTop += a.top - s.top - (s.height - a.height) / 2;
+  };
+
+  let frame = 0;
+  const later = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(render); };
+  logo.alt = EMPRESA.nombre;
+  logo.onload = later;
+  logo.src = 'img/logo.jpg';
+  $f.addEventListener('input', later);
+  $f.addEventListener('change', later);
+  $f.addEventListener('click', later); // añadir o quitar líneas
+  $f.addEventListener('focusin', (ev) => { focus = ev.target; later(); });
+  $toggle.onclick = () => {
+    if (wide.matches) localStorage.setItem(PV_KEY, on ? 'no' : 'si');
+    setOn(!on);
+  };
+  const onWide = () => { if ($pv.isConnected) setOn(wide.matches && localStorage.getItem(PV_KEY) !== 'no'); else wide.removeEventListener('change', onWide); };
+  wide.addEventListener('change', onWide);
+  let lastW = 0;
+  new ResizeObserver(() => { if ($scroll.clientWidth !== lastW) { lastW = $scroll.clientWidth; later(); } }).observe($scroll);
+  setOn(on);
 }
 
 async function changeState(id, estado, force = false) {
@@ -340,7 +452,7 @@ export function budgetSheet(b) {
     <p class="pre">${esc(b.asunto)}</p>
     <table class="sh-lines">
       <thead><tr><th>CANTIDAD</th><th>DESCRIPCIÓN</th><th>PRECIO UNIDAD</th><th>TOTAL</th></tr></thead>
-      <tbody>${lines}<tr class="fill"><td style="height:${Math.max(10, 110 - b.lineas.length * 9)}mm"></td><td></td><td></td><td></td></tr></tbody>
+      <tbody>${lines}<tr class="fill"><td class="c" style="height:${Math.max(10, 110 - b.lineas.length * 9)}mm"></td><td></td><td class="n"></td><td class="n"></td></tr></tbody>
     </table>
     <div class="sh-tot"><div class="sh-iva">IVA NO INCLUIDO</div><div class="sh-total"><span>TOTAL:</span><span>${num(b.base)}</span></div></div>
     <div class="sh-cond">

@@ -223,7 +223,7 @@ canvas.pad { display: block; width: 100%; height: 180px; background: var(--surfa
 .bar.over i { background: var(--err); }
 .table.lines td:nth-child(2) { width: 88px; }
 .table.lines td:nth-child(3) { width: 120px; }
-.table.lines textarea { min-height: 44px; resize: vertical; }
+.table.lines textarea { min-height: 44px; field-sizing: content; resize: vertical; }
 
 /* Hoja A4 con la plantilla de la empresa (vista previa e impresión) */
 .sheet { width: 210mm; min-height: 297mm; margin: 0 auto var(--s3); padding: 12mm 13mm 10mm; background: #fff; color: #000; font: 9.5pt/1.35 Arial, Helvetica, sans-serif; box-shadow: 0 1px 4px rgba(0,0,0,.12); display: flex; flex-direction: column; }
@@ -270,6 +270,26 @@ canvas.pad { display: block; width: 100%; height: 180px; background: var(--surfa
 @media (max-width: 860px) { .sheet { zoom: .45; } }
 .pdf-render { position: fixed; left: -10000px; top: 0; width: 210mm; }
 .pdf-render .sheet { zoom: 1 !important; margin: 0; box-shadow: none; width: 210mm; min-height: 297mm; }
+
+/* Vista previa en directo del presupuesto */
+.ppto-head { justify-content: flex-start; }
+.pv { display: none; }
+.pv-scroll { overflow-y: auto; border: 1px solid var(--line-2); background: #fff; }
+.pv-page { position: relative; overflow: hidden; }
+.pv-page .sheet { position: absolute; left: 0; top: 0; zoom: 1; margin: 0; box-shadow: none; transform-origin: 0 0; }
+.pv-cut { position: absolute; left: 0; right: 0; border-top: 2px dashed var(--text-3); }
+.pv-hint { color: var(--text-3); }
+.pv-now { background: var(--accent-bg); box-shadow: 0 0 0 4px var(--accent-bg); }
+tr.pv-now { box-shadow: none; }
+.ppto-split.on > form { display: none; }
+.ppto-split.on > .pv { display: block; }
+@media (min-width: 1280px) {
+  .ppto-split.on { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--s3); align-items: start; }
+  .ppto-split.on > form { display: block; }
+  .ppto-split.on > .pv { position: sticky; top: calc(var(--row) + var(--s3)); }
+  .ppto-split.on .pv-scroll { max-height: calc(100vh - var(--row) - 2 * var(--s3) - 28px); }
+  body:has(.tabs:not([hidden])):has(.ppto-split.on) .view { margin-left: max(var(--side), calc((100vw - 1400px + var(--side)) / 2)); margin-right: 0; max-width: 1400px; padding-left: var(--s3); padding-right: var(--s3); }
+}
 @media print {
   @page { size: A4; margin: 0; }
   html, body { background: #fff; }

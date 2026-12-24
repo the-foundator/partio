@@ -295,7 +295,7 @@ tr.pv-now { box-shadow: none; }
   html, body { background: #fff; }
   .topbar, .tabs, .noprint, .toast { display: none !important; }
   body .view, body:has(.tabs:not([hidden])) .view { margin: 0 !important; padding: 0 !important; max-width: none !important; }
-  .sheet { box-shadow: none; margin: 0; zoom: 1; }
+  .sheet { box-shadow: none; margin: 0 auto; zoom: 1; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
 
 /* ---- Planificación */

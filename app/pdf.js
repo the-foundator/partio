@@ -2,7 +2,7 @@
 // Las librerías se cargan solo al pulsar el botón (y quedan en caché para usar sin conexión).
 const loaded = {};
 // Una hoja que se pasa hasta un 30 % se reduce para que quepa en una página; si es más larga, usa varias.
-const MAX_SHRINK = 1.3;
+export const MAX_SHRINK = 1.3;
 function loadScript(src) {
   if (!loaded[src]) {
     loaded[src] = new Promise((resolve, reject) => {
@@ -92,7 +92,7 @@ export function fitOnePage(sheet) {
 /** Imprimir (botón o Ctrl+P): mismo ajuste a una página que la descarga. Al terminar se deja la hoja como estaba. */
 let undoPrint = null;
 window.addEventListener('beforeprint', () => {
-  const sheet = document.querySelector('.view .sheet');
+  const sheet = document.querySelector('.view > .sheet');
   if (!sheet || undoPrint) return;
   const fill = sheet.querySelector('tr.fill td');
   const before = [sheet.getAttribute('style'), fill?.getAttribute('style')];

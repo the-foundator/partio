@@ -391,6 +391,7 @@ button.soft:disabled { opacity: .6; }
   .stat:nth-child(3) { border-left: 0; } .stat:nth-child(n+3) { border-top: 1px solid var(--line); }
   .table:not(.mat):not(.data), .table:not(.mat):not(.data) tbody, .table:not(.mat):not(.data) tr, .table:not(.mat):not(.data) td { display: block; width: 100%; }
   .table:not(.mat):not(.data) thead { display: none; }
+  .table:not(.mat):not(.data) td[data-l]::before { content: attr(data-l); display: block; font-size: 13px; color: var(--text-2); }
   .table:not(.mat):not(.data) tr { border-top: 1px solid var(--line); padding: var(--s1) 0; }
   .table:not(.mat):not(.data) td { height: auto; border: 0; padding: 4px 0; }
   .table.mat tr { display: grid; grid-template-columns: 1fr 104px 40px; gap: var(--s1); padding: var(--s1) var(--s2); border-top: 1px solid var(--line); }

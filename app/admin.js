@@ -266,25 +266,28 @@ export async function renderAdminSettings($el) {
     <section class="card">
       <h2>Trabajadores</h2>
       <table class="table">
-        <thead><tr><th>Nombre</th><th>Rol</th><th>Activo</th><th>Nuevo PIN</th><th></th></tr></thead>
+        <thead><tr><th>Nombre</th><th>Rol</th><th>€/hora</th><th>Activo</th><th>Nuevo PIN</th><th></th></tr></thead>
         <tbody>
           ${ws.map((w) => `
             <tr data-id="${esc(w.id)}">
               <td><input name="nombre" value="${esc(w.nombre)}"></td>
               <td><select name="rol"><option value="trabajador">Trabajador</option><option value="admin" ${w.rol === 'admin' ? 'selected' : ''}>Administrador</option></select></td>
-              <td><input type="checkbox" name="activo" ${w.activo ? 'checked' : ''}></td>
-              <td><input name="pin" inputmode="numeric" maxlength="6" placeholder="sin cambios"></td>
+              <td data-l="Precio por hora (€)"><input name="precioHora" inputmode="decimal" maxlength="6" aria-label="Precio por hora" value="${esc(String(w.precioHora ?? 40).replace('.', ','))}"></td>
+              <td data-l="Activo"><input type="checkbox" name="activo" ${w.activo ? 'checked' : ''}></td>
+              <td data-l="PIN"><input name="pin" inputmode="numeric" maxlength="6" placeholder="sin cambios"></td>
               <td><button class="small" data-save-worker>Guardar</button></td>
             </tr>`).join('')}
           <tr data-id="">
             <td><input name="nombre" placeholder="Nombre"></td>
             <td><select name="rol"><option value="trabajador">Trabajador</option><option value="admin">Administrador</option></select></td>
-            <td><input type="checkbox" name="activo" checked disabled></td>
-            <td><input name="pin" inputmode="numeric" maxlength="6" placeholder="PIN"></td>
+            <td data-l="Precio por hora (€)"><input name="precioHora" inputmode="decimal" maxlength="6" aria-label="Precio por hora" value="40"></td>
+            <td data-l="Activo"><input type="checkbox" name="activo" checked disabled></td>
+            <td data-l="PIN"><input name="pin" inputmode="numeric" maxlength="6" placeholder="PIN"></td>
             <td><button class="small primary" data-save-worker>Añadir</button></td>
           </tr>
         </tbody>
       </table>
+      <p class="muted">El precio por hora es lo que se cobra al cliente, sin IVA. Si lo cambias, solo afecta a los partes nuevos.</p>
     </section>
     <section class="card">
       <h2>Hoja de datos</h2>
@@ -311,7 +314,7 @@ export async function renderAdminSettings($el) {
       const tr = b.closest('tr');
       const d = rowData(tr);
       try {
-        await call('saveWorker', { worker: { id: tr.dataset.id || undefined, nombre: d.nombre, rol: d.rol, activo: d.activo, pin: d.pin || undefined } });
+        await call('saveWorker', { worker: { id: tr.dataset.id || undefined, nombre: d.nombre, rol: d.rol, activo: d.activo, precioHora: d.precioHora, pin: d.pin || undefined } });
         toast('Trabajador guardado', 'ok');
         fetchWorkers().catch(() => {});
         renderAdminSettings($el);

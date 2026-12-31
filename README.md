@@ -19,7 +19,7 @@ Los técnicos rellenan el **parte de trabajo** en la tablet (cliente, dirección
 - [x] **Hito 1: registro de horas.** Entrar con PIN, nueva visita con GPS, mis horas, modo sin conexión, gestión de trabajadores y trabajos.
 - [x] **Hito 2: revisión y clientes.** Trabajos desde los presupuestos de Holded, pantalla de revisión (aprobar visitas) y resumen de horas.
 - [x] **Hito 3: facturación.** Añadir las horas aprobadas a la factura en borrador que sale del presupuesto en Holded, con exportación CSV como alternativa.
-- [x] **Partes con firma.** Tres estados (por hacer, por firmar, hecho), precio fijo de 40 €/h, desplazamiento de 20 € o 30 €, tabla de materiales y firma del cliente en la tablet.
+- [x] **Partes con firma.** Tres estados (por hacer, por firmar, hecho), precio por hora de cada trabajador (40 € si no se cambia), desplazamiento de 20 € o 30 €, tabla de materiales y firma del cliente en la tablet.
 - [ ] **Prueba real** con la cuenta de Holded de la empresa antes del 1 de enero.
 
 ## Estados del parte
@@ -31,7 +31,7 @@ Los técnicos rellenan el **parte de trabajo** en la tablet (cliente, dirección
 | **Hecho** | El cliente ha firmado con el dedo. Ya no se puede cambiar (el administrador puede *Reabrir*, que borra la firma). |
 | **Facturado** | El administrador lo ha pasado a Holded. |
 
-Importes: horas × **40 €** (fijo), desplazamiento **menos de 50 km = 20 €**, **más de 50 km = 30 €**, más la suma de los materiales. Todo sin IVA. Se cambian en `backend/Code.gs` (`PRECIO_HORA` y `DESPLAZAMIENTOS`).
+Importes: horas × **el precio del trabajador** (Ajustes → Trabajadores; 40 € si no se cambia), desplazamiento **menos de 50 km = 20 €**, **más de 50 km = 30 €**, más la suma de los materiales. Todo sin IVA. Se cambian en `backend/Code.gs` (`PRECIO_HORA` y `DESPLAZAMIENTOS`).
 
 ## Cómo se factura
 

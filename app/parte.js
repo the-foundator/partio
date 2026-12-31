@@ -79,7 +79,7 @@ export function viewPartForm(editId) {
 
       <div class="gt">Tiempo y desplazamiento</div>
       <div class="g">
-        <div class="r"><span class="rl">Horas <span class="muted">· ${eur(cfg.precioHora)}/h</span></span>
+        <div class="r"><span class="rl">Horas <span class="muted">· ${eur(partTotals(e, cfg).precioHora)}/h</span></span>
           <span class="stepper"><button type="button" data-step="-0.25" aria-label="Menos">−</button><input type="number" name="horas" min="0" max="24" step="0.25" inputmode="decimal" placeholder="0" aria-label="Horas trabajadas"><button type="button" data-step="0.25" aria-label="Más">+</button></span>
         </div>
         <div class="r"><span class="rl">Desplazamiento</span></div>
@@ -157,7 +157,7 @@ export function viewPartForm(editId) {
   });
   const drawTotals = () => {
     const c = collect();
-    const t = partTotals({ ...c, materialesLista: c.materiales }, cfg);
+    const t = partTotals({ ...c, precioHora: e.precioHora, materialesLista: c.materiales }, cfg);
     f.querySelector('#totals').innerHTML = `
       <div class="r"><span class="rl">Materiales</span><span class="amt">${eur(t.importeMateriales)}</span></div>
       <div class="r"><span class="rl">Horas <span class="muted">${String(c.horas).replace('.', ',')} × ${eur(t.precioHora)}</span></span><span class="amt">${eur(t.importeHoras)}</span></div>

@@ -141,8 +141,8 @@ async function viewLogin() {
       try {
         await login(workerId, $pin.value);
         localStorage.setItem('partio.lastWorker', workerId);
+        await fetchConfig().catch(() => {}); // antes de entrar: el precio por hora es el de este usuario
         navigate('#/' + homeRoute(store.session()));
-        fetchConfig().catch(() => {});
         sync();
       } catch (err) {
         render(err.message);

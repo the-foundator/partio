@@ -9,7 +9,7 @@
  */
 
 var SHEETS = {
-  workers: { name: 'Trabajadores', cols: ['id', 'nombre', 'rol', 'pinHash', 'salt', 'activo', 'creado'] },
+  workers: { name: 'Trabajadores', cols: ['id', 'nombre', 'rol', 'pinHash', 'salt', 'activo', 'creado', 'precioHora'] },
   jobs: {
     name: 'Trabajos',
     cols: ['id', 'nombre', 'cliente', 'direccion', 'holdedContactId', 'holdedEstimateId', 'estado', 'creado',
@@ -63,7 +63,7 @@ var IVA_PCT = 21;
 var CATEGORIAS_GASTO = ['Material', 'Vehículos y gasolina', 'Herramienta', 'Local y suministros', 'Personal', 'Seguros y gestoría', 'Otros'];
 var IVAS_GASTO = [21, 10, 4, 0];
 
-/** Precio fijo por hora (sin IVA). */
+/** Precio por hora (sin IVA) de los trabajadores que no tienen uno propio en su ficha. */
 var PRECIO_HORA = 40;
 /** Opciones de desplazamiento que elige el técnico (precio sin IVA). */
 var DESPLAZAMIENTOS = {
@@ -191,10 +191,10 @@ var ACTIONS = {
 
   me: { fn: function (req, user) { return user; } },
 
-  config: { fn: function () {
+  config: { fn: function (req, user) {
     return {
       jobs: activeJobs_(), clients: pickableClients_(),
-      workTypes: WORK_TYPES, precioHora: PRECIO_HORA, desplazamientos: DESPLAZAMIENTOS
+      workTypes: WORK_TYPES, precioHora: precioHoraDe_(findById_('workers', user.id)), desplazamientos: DESPLAZAMIENTOS
     };
   } },
 
@@ -221,8 +221,9 @@ var ACTIONS = {
 
     return withLock_(function () {
       var existing = findRow_('entries', e.id);
+      var old = null;
       if (existing) {
-        var old = cleanEntry_(existing.obj);
+        old = cleanEntry_(existing.obj);
         if (old.trabajadorId !== user.id && user.rol !== 'admin') throw new AppError('No es tu parte');
         if (old.estado === 'facturado') throw new AppError('Este parte ya está facturado y no se puede cambiar');
         if (old.estado === 'hecho' && estado === 'hecho' && existing.obj.firma === firma) return old; // reenvío
@@ -254,7 +255,9 @@ var ACTIONS = {
         clienteId = String(client.id);
       }
       var now = new Date().toISOString();
-      var importeHoras = round2_(horas * PRECIO_HORA);
+      // El parte conserva el precio con el que se creó; uno nuevo toma el de su trabajador.
+      var precioHora = old ? old.precioHora : precioHoraDe_(findById_('workers', user.id));
+      var importeHoras = round2_(horas * precioHora);
       var importeDesp = desplazamiento ? round2_(DESPLAZAMIENTOS[desplazamiento].precio * numDesp) : 0;
       var importeMat = round2_(materiales.reduce(function (s, m) { return s + m.precio; }, 0));
       var row = {
@@ -282,7 +285,7 @@ var ACTIONS = {
         numero: existing && existing.obj.numero ? existing.obj.numero : nextNumero_(),
         desplazamiento: desplazamiento,
         desplazamientos: numDesp,
-        precioHora: PRECIO_HORA,
+        precioHora: precioHora,
         importeHoras: importeHoras,
         importeDesplazamiento: importeDesp,
         importeMateriales: importeMat,
@@ -356,7 +359,7 @@ var ACTIONS = {
 
   listWorkers: { admin: true, fn: function () {
     return readAll_('workers').map(function (w) {
-      return { id: w.id, nombre: w.nombre, rol: w.rol, activo: isTrue_(w.activo) };
+      return { id: w.id, nombre: w.nombre, rol: w.rol, activo: isTrue_(w.activo), precioHora: precioHoraDe_(w) };
     });
   } },
 
@@ -366,23 +369,30 @@ var ACTIONS = {
     if (!nombre) throw new AppError('Falta el nombre');
     var rol = w.rol === 'admin' ? 'admin' : 'trabajador';
     if (w.pin && !/^\d{4,6}$/.test(String(w.pin))) throw new AppError('El PIN debe tener de 4 a 6 cifras');
+    // Las versiones antiguas de la app no lo mandan: entonces se queda como estaba.
+    var precioHora = null;
+    if (w.precioHora != null && w.precioHora !== '') {
+      precioHora = round2_(Number(String(w.precioHora).replace(',', '.')));
+      if (!(precioHora > 0 && precioHora <= 500)) throw new AppError('El precio por hora no es válido');
+    }
     return withLock_(function () {
       if (!w.id) {
         if (!w.pin) throw new AppError('Falta el PIN');
-        return addWorker_(nombre, rol, String(w.pin));
+        return addWorker_(nombre, rol, String(w.pin), precioHora);
       }
       var found = findRow_('workers', w.id);
       if (!found) throw new AppError('Usuario no encontrado');
       var o = found.obj;
       o.nombre = nombre;
       o.rol = rol;
+      if (precioHora != null) o.precioHora = precioHora;
       o.activo = w.activo === false ? 'FALSE' : 'TRUE';
       if (w.pin) {
         o.salt = Utilities.getUuid();
         o.pinHash = hashPin_(String(w.pin), o.salt);
       }
       writeRow_('workers', found.row, o);
-      return { id: o.id, nombre: o.nombre, rol: o.rol, activo: isTrue_(o.activo) };
+      return { id: o.id, nombre: o.nombre, rol: o.rol, activo: isTrue_(o.activo), precioHora: precioHoraDe_(o) };
     });
   } },
 
@@ -478,11 +488,12 @@ var ACTIONS = {
       var now = new Date().toISOString();
       var row = found ? found.obj : {
         id: a.id || Utilities.getUuid(), horas: 0, materiales: '[]', estado: 'por_hacer', creado: now,
-        numero: nextNumero_(), precioHora: PRECIO_HORA, importeHoras: 0, importeDesplazamiento: 0,
+        numero: nextNumero_(), importeHoras: 0, importeDesplazamiento: 0,
         importeMateriales: 0, total: 0
       };
       row.trabajadorId = w.id;
       row.trabajador = w.nombre;
+      row.precioHora = precioHoraDe_(w);
       row.trabajoId = '';
       row.trabajo = '';
       row.clienteId = client ? client.id : '';
@@ -1258,14 +1269,19 @@ function verifyToken_(token) {
   return { id: w.id, nombre: w.nombre, rol: w.rol };
 }
 
-function addWorker_(nombre, rol, pin) {
+/** Precio por hora de un trabajador: el de su ficha o, si no tiene, el general. */
+function precioHoraDe_(w) {
+  return Number(w && w.precioHora) || PRECIO_HORA;
+}
+
+function addWorker_(nombre, rol, pin, precioHora) {
   var salt = Utilities.getUuid();
   var w = {
     id: Utilities.getUuid(), nombre: nombre, rol: rol, pinHash: hashPin_(pin, salt), salt: salt,
-    activo: 'TRUE', creado: new Date().toISOString()
+    activo: 'TRUE', creado: new Date().toISOString(), precioHora: precioHora || ''
   };
   appendRow_('workers', w);
-  return { id: w.id, nombre: w.nombre, rol: w.rol, activo: true };
+  return { id: w.id, nombre: w.nombre, rol: w.rol, activo: true, precioHora: precioHoraDe_(w) };
 }
 
 /* ------------------------------------------------------------------ */

@@ -111,7 +111,8 @@ export function logout() {
 
 export function queueEntry(entry) {
   const q = store.queue().filter((e) => e.id !== entry.id);
-  q.push({ ...entry, _queuedAt: Date.now() });
+  // _by: quién lo guardó, para no enviarlo con la sesión de otro técnico en la misma tablet.
+  q.push({ ...entry, _queuedAt: Date.now(), _by: store.session()?.user.id });
   store.setQueue(q);
 }
 
@@ -127,8 +128,10 @@ export function flushQueue() {
 
 async function doFlush() {
   const result = { sent: 0, failed: [] };
+  const me = store.session()?.user.id;
   for (const item of store.queue()) {
-    const { _queuedAt, _error, ...entry } = item;
+    const { _queuedAt, _error, _by, ...entry } = item;
+    if (_by && _by !== me) continue;
     try {
       const saved = await call('saveEntry', { entry });
       unqueueEntry(entry.id);
